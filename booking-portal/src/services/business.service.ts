@@ -420,11 +420,39 @@ export const businessService: BusinessService = {
     },
 
     async updateServicePrice(connection, serviceId, priceMinor) {
-        const data = await adminRequest<{ id: string; price_minor: string }>(
-            connection,
-            `servicios/${serviceId}/precio`,
-            { method: 'PATCH', body: { priceMinor } }
-        );
+        // El CORS del backend no admite PATCH desde el navegador; este puente
+        // same-origin reenvía el token del usuario y mantiene el RBAC de la API.
+        let response: Response;
+        try {
+            response = await fetch(
+                `/api/business/servicios/${serviceId}/precio`,
+                {
+                    method: 'PATCH',
+                    cache: 'no-store',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${connection.token}`,
+                        'x-business-id': connection.businessId,
+                        'x-branch-id': connection.branchId,
+                    },
+                    body: JSON.stringify({ priceMinor }),
+                }
+            );
+        } catch {
+            throw new ApiError(
+                0,
+                'No se pudo conectar con el puente de tarifas. Revisa que Next.js esté activo.'
+            );
+        }
+
+        if (!response.ok) {
+            return parseError(response);
+        }
+
+        const data = (await response.json()) as {
+            id: string;
+            price_minor: string;
+        };
         return { id: data.id, priceMinor: Number(data.price_minor) };
     },
 };
