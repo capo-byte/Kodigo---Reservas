@@ -1,25 +1,24 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import {
-    Ban,
     CalendarDays,
     ChevronLeft,
     ChevronRight,
-    CircleDollarSign,
+    Clock3,
     Info,
     Plus,
+    RefreshCw,
     UserCheck,
     UserX,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { Select } from '@/components/ui/select';
 import { useBusiness } from '@/components/business/BusinessProvider';
 import { AgendaCalendar } from '@/components/business/AgendaCalendar';
 import { AppointmentDetailsSheet } from '@/components/business/AppointmentDetailsSheet';
-import { AppointmentFormSheet } from '@/components/business/AppointmentFormSheet';
-import { BlockTimeSheet } from '@/components/business/BlockTimeSheet';
+import { ReservationFormSheet } from '@/components/business/ReservationFormSheet';
 import {
     ErrorPanel,
     LoadingPanel,
@@ -29,85 +28,93 @@ import {
 import {
     addDaysToDateKey,
     dateKeyAndTimeToIso,
-    formatCurrency,
     formatDateKey,
-    getSalonDateKey,
     getTodayDateKey,
     getWeekDateKeys,
 } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
-import { Appointment } from '@/types/booking.contracts';
+import { businessKeys, businessService } from '@/services/business.service';
+import { BusinessAgendaAppointment } from '@/types/booking.contracts';
 
 function capitalize(value: string): string {
     return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
+function errorMessage(error: unknown): string {
+    return error instanceof Error
+        ? error.message
+        : 'No se pudo consultar la agenda.';
+}
+
 export function AgendaView() {
-    const { data, isLoading, isError, refetch, actions } = useBusiness();
-    const timezone = data?.salon.timezone ?? 'America/El_Salvador';
+    const { connection, profile, actions } = useBusiness();
+    const timezone = profile.timezone;
 
     const [view, setView] = useState<'day' | 'week'>('day');
     const [date, setDate] = useState(() => getTodayDateKey(timezone));
-    const [staffFilter, setStaffFilter] = useState<string | 'ALL'>('ALL');
     const [showCancelled, setShowCancelled] = useState(false);
     const [selectedAppointment, setSelectedAppointment] =
-        useState<Appointment | null>(null);
+        useState<BusinessAgendaAppointment | null>(null);
     const [detailsOpen, setDetailsOpen] = useState(false);
     const [formOpen, setFormOpen] = useState(false);
     const [formDate, setFormDate] = useState<string | undefined>(undefined);
     const [formTime, setFormTime] = useState<string | undefined>(undefined);
-    const [formStaffId, setFormStaffId] = useState<string | undefined>(undefined);
-    const [blockOpen, setBlockOpen] = useState(false);
 
     const rangeDates = useMemo(
         () => (view === 'week' ? getWeekDateKeys(date, 1) : [date]),
         [view, date]
     );
 
-    const rangeAppointments = useMemo(() => {
-        if (!data) return [];
-        return data.appointments.filter((appointment) =>
-            rangeDates.includes(
-                getSalonDateKey(appointment.startTime, data.salon.timezone)
-            )
-        );
-    }, [data, rangeDates]);
+    const agendaQuery = useQuery({
+        queryKey: businessKeys.agendaRange(connection, rangeDates),
+        queryFn: () => businessService.getAgendaRange(connection, rangeDates),
+        refetchInterval: 60_000,
+    });
 
-    const visibleForStats = useMemo(
+    const appointments = useMemo(
+        () => agendaQuery.data ?? [],
+        [agendaQuery.data]
+    );
+
+    const visibleAppointments = useMemo(
         () =>
-            rangeAppointments.filter(
+            appointments.filter(
                 (appointment) =>
-                    (staffFilter === 'ALL' ||
-                        appointment.staffId === staffFilter) &&
-                    (showCancelled || appointment.status !== 'CANCELLED')
+                    showCancelled || appointment.status !== 'cancelled'
             ),
-        [rangeAppointments, staffFilter, showCancelled]
+        [appointments, showCancelled]
     );
 
     const stats = useMemo(() => {
-        const active = visibleForStats.filter(
-            (appointment) =>
-                appointment.status === 'CONFIRMED' ||
-                appointment.status === 'PENDING_PAYMENT'
-        );
-        const completed = visibleForStats.filter(
-            (appointment) => appointment.status === 'COMPLETED'
-        );
-        const noShows = visibleForStats.filter(
-            (appointment) => appointment.status === 'NO_SHOW'
-        );
-        const revenue = visibleForStats
-            .filter((appointment) => appointment.status !== 'CANCELLED')
-            .reduce((total, appointment) => total + appointment.price, 0);
+        const confirmed = visibleAppointments.filter(
+            (appointment) => appointment.status === 'confirmed'
+        ).length;
+        const completed = visibleAppointments.filter(
+            (appointment) => appointment.status === 'completed'
+        ).length;
+        const noShows = visibleAppointments.filter(
+            (appointment) => appointment.status === 'no_show'
+        ).length;
+        const pending = visibleAppointments.filter(
+            (appointment) => appointment.status === 'pending'
+        ).length;
 
         return {
-            total: visibleForStats.length,
-            active: active.length,
-            completed: completed.length,
-            noShows: noShows.length,
-            revenue,
+            total: visibleAppointments.length,
+            confirmed,
+            completed,
+            noShows,
+            pending,
         };
-    }, [visibleForStats]);
+    }, [visibleAppointments]);
+
+    const knownServiceIds = useMemo(
+        () =>
+            Array.from(
+                new Set(appointments.map((appointment) => appointment.serviceId))
+            ),
+        [appointments]
+    );
 
     const title = useMemo(() => {
         if (view === 'day') {
@@ -127,21 +134,10 @@ export function AgendaView() {
             ? `${capitalize(formatDateKey(start, timezone, 'd'))} – ${capitalize(
                   formatDateKey(end, timezone, "d 'de' MMMM 'de' yyyy")
               )}`
-            : `${capitalize(formatDateKey(start, timezone, "d MMM"))} – ${capitalize(
+            : `${capitalize(formatDateKey(start, timezone, 'd MMM'))} – ${capitalize(
                   formatDateKey(end, timezone, "d MMM 'de' yyyy")
               )}`;
     }, [view, date, timezone]);
-
-    if (isLoading) {
-        return <LoadingPanel label="Cargando agenda…" />;
-    }
-
-    if (isError || !data) {
-        return <ErrorPanel onRetry={() => refetch()} />;
-    }
-
-    const { salon, appointments, timeBlocks, businessHours } = data;
-    const staff = salon.staff;
 
     const moveDate = (direction: -1 | 1) => {
         const days = view === 'week' ? 7 : 1;
@@ -151,71 +147,77 @@ export function AgendaView() {
     const handleReschedule = async (
         appointmentId: string,
         targetDate: string,
-        time: string,
-        targetStaffId?: string
+        time: string
     ) => {
         try {
-            await actions.rescheduleAppointment(appointmentId, {
-                startTime: dateKeyAndTimeToIso(targetDate, time, salon.timezone),
-                staffId: targetStaffId,
-            });
+            await actions.rescheduleAppointment(
+                appointmentId,
+                dateKeyAndTimeToIso(targetDate, time, timezone)
+            );
             toast.success('Cita reprogramada', {
                 description: `${capitalize(
-                    formatDateKey(targetDate, salon.timezone, "EEEE d 'de' MMMM")
+                    formatDateKey(targetDate, timezone, "EEEE d 'de' MMMM")
                 )} · ${time}`,
             });
         } catch (error) {
             toast.error('No se pudo reprogramar la cita', {
-                description:
-                    error instanceof Error ? error.message : 'Intenta nuevamente.',
+                description: errorMessage(error),
             });
         }
     };
 
-    const handleDeleteBlock = async (blockId: string) => {
-        try {
-            await actions.deleteTimeBlock(blockId);
-            toast.success('Bloqueo eliminado');
-        } catch (error) {
-            toast.error('No se pudo quitar el bloqueo', {
-                description:
-                    error instanceof Error ? error.message : 'Intenta nuevamente.',
-            });
-        }
-    };
-
-    const openNewAppointment = (
+    const openNewReservation = (
         initialDate?: string,
-        initialTime?: string,
-        initialStaffId?: string
+        initialTime?: string
     ) => {
         setFormDate(initialDate ?? date);
         setFormTime(initialTime);
-        setFormStaffId(initialStaffId);
         setFormOpen(true);
     };
+
+    if (agendaQuery.isLoading) {
+        return <LoadingPanel label="Cargando agenda…" />;
+    }
+
+    if (agendaQuery.isError) {
+        return (
+            <ErrorPanel
+                message={errorMessage(agendaQuery.error)}
+                onRetry={() => agendaQuery.refetch()}
+            />
+        );
+    }
 
     return (
         <div className="space-y-5">
             <PageHeader
                 title="Agenda"
-                description="Vista diaria y semanal de todas las citas. Arrastra una tarjeta para reprogramar o haz clic en un espacio libre para crear una cita manual."
+                description="Citas de la API administrativa. Arrastra una cita confirmada para reprogramarla o haz clic en un espacio libre para crear una reserva."
             >
                 <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setBlockOpen(true)}
+                    onClick={() => agendaQuery.refetch()}
+                    disabled={agendaQuery.isFetching}
                 >
-                    <Ban className="h-4 w-4" />
-                    Bloquear horario
+                    <RefreshCw
+                        className={cn(
+                            'h-4 w-4',
+                            agendaQuery.isFetching && 'animate-spin'
+                        )}
+                    />
+                    Actualizar
                 </Button>
-                <Button type="button" onClick={() => openNewAppointment()}>
+                <Button
+                    type="button"
+                    onClick={() => openNewReservation()}
+                >
                     <Plus className="h-4 w-4" />
-                    Nueva cita
+                    Nueva reserva
                 </Button>
             </PageHeader>
 
-            <div className="grid gap-2 sm:grid-cols-4">
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
                 <div className="flex items-center gap-3 rounded-xl border bg-card px-3.5 py-3">
                     <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
                         <CalendarDays className="h-4 w-4" />
@@ -232,9 +234,37 @@ export function AgendaView() {
                         <UserCheck className="h-4 w-4" />
                     </span>
                     <div>
-                        <p className="text-[11px] text-muted-foreground">Activas</p>
+                        <p className="text-[11px] text-muted-foreground">
+                            Confirmadas
+                        </p>
                         <p className="text-lg font-semibold leading-tight">
-                            {stats.active}
+                            {stats.confirmed}
+                        </p>
+                    </div>
+                </div>
+                <div className="flex items-center gap-3 rounded-xl border bg-card px-3.5 py-3">
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-300">
+                        <Clock3 className="h-4 w-4" />
+                    </span>
+                    <div>
+                        <p className="text-[11px] text-muted-foreground">
+                            Pago pendiente
+                        </p>
+                        <p className="text-lg font-semibold leading-tight">
+                            {stats.pending}
+                        </p>
+                    </div>
+                </div>
+                <div className="flex items-center gap-3 rounded-xl border bg-card px-3.5 py-3">
+                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-300">
+                        <UserCheck className="h-4 w-4" />
+                    </span>
+                    <div>
+                        <p className="text-[11px] text-muted-foreground">
+                            Atendidas
+                        </p>
+                        <p className="text-lg font-semibold leading-tight">
+                            {stats.completed}
                         </p>
                     </div>
                 </div>
@@ -243,20 +273,11 @@ export function AgendaView() {
                         <UserX className="h-4 w-4" />
                     </span>
                     <div>
-                        <p className="text-[11px] text-muted-foreground">Inasistencias</p>
+                        <p className="text-[11px] text-muted-foreground">
+                            Inasistencias
+                        </p>
                         <p className="text-lg font-semibold leading-tight">
                             {stats.noShows}
-                        </p>
-                    </div>
-                </div>
-                <div className="flex items-center gap-3 rounded-xl border bg-card px-3.5 py-3">
-                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-300">
-                        <CircleDollarSign className="h-4 w-4" />
-                    </span>
-                    <div>
-                        <p className="text-[11px] text-muted-foreground">Ingresos</p>
-                        <p className="text-lg font-semibold leading-tight">
-                            {formatCurrency(stats.revenue, salon.currency)}
                         </p>
                     </div>
                 </div>
@@ -276,7 +297,9 @@ export function AgendaView() {
                             </button>
                             <button
                                 type="button"
-                                onClick={() => setDate(getTodayDateKey(timezone))}
+                                onClick={() =>
+                                    setDate(getTodayDateKey(timezone))
+                                }
                                 className="border-x px-2.5 py-1.5 text-xs font-medium transition-colors hover:bg-muted"
                             >
                                 Hoy
@@ -294,22 +317,6 @@ export function AgendaView() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
-                        <Select
-                            value={staffFilter}
-                            onChange={(event) => setStaffFilter(event.target.value)}
-                            className="h-8 w-auto min-w-40 text-xs"
-                            aria-label="Filtrar por especialista"
-                        >
-                            <option value="ALL">Todos los especialistas</option>
-                            {staff
-                                .filter((member) => member.isActive !== false)
-                                .map((member) => (
-                                    <option key={member.id} value={member.id}>
-                                        {member.name}
-                                    </option>
-                                ))}
-                        </Select>
-
                         <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium text-muted-foreground">
                             <input
                                 type="checkbox"
@@ -354,28 +361,16 @@ export function AgendaView() {
                 <AgendaCalendar
                     view={view}
                     date={date}
-                    staffFilter={staffFilter}
-                    appointments={
-                        showCancelled
-                            ? appointments
-                            : appointments.filter(
-                                  (appointment) =>
-                                      appointment.status !== 'CANCELLED'
-                              )
-                    }
-                    staff={staff}
-                    timeBlocks={timeBlocks}
-                    businessHours={businessHours}
-                    timezone={salon.timezone}
+                    appointments={visibleAppointments}
+                    timezone={timezone}
                     onSelectAppointment={(appointment) => {
                         setSelectedAppointment(appointment);
                         setDetailsOpen(true);
                     }}
-                    onSlotClick={(slotDate, time, staffId) =>
-                        openNewAppointment(slotDate, time, staffId)
+                    onSlotClick={(slotDate, time) =>
+                        openNewReservation(slotDate, time)
                     }
                     onReschedule={handleReschedule}
-                    onDeleteBlock={handleDeleteBlock}
                 />
             </div>
 
@@ -383,11 +378,12 @@ export function AgendaView() {
                 <div className="flex flex-wrap items-center gap-3">
                     {(
                         [
-                            'CONFIRMED',
-                            'PENDING_PAYMENT',
-                            'COMPLETED',
-                            'NO_SHOW',
-                            'CANCELLED',
+                            'pending',
+                            'confirmed',
+                            'completed',
+                            'no_show',
+                            'cancelled',
+                            'expired',
                         ] as const
                     ).map((status) => (
                         <span key={status} className="inline-flex items-center gap-1.5">
@@ -403,23 +399,16 @@ export function AgendaView() {
                 </div>
                 <div className="flex items-center gap-1.5">
                     <Info className="h-3.5 w-3.5" />
-                    Zona horaria del salón: {salon.timezone.replace('_', ' ')}
+                    Horario operativo 08:00–17:00 · domingos cerrado
                 </div>
             </div>
 
-            <AppointmentFormSheet
+            <ReservationFormSheet
                 open={formOpen}
                 onOpenChange={setFormOpen}
                 initialDate={formDate}
                 initialTime={formTime}
-                initialStaffId={formStaffId}
-            />
-
-            <BlockTimeSheet
-                open={blockOpen}
-                onOpenChange={setBlockOpen}
-                initialDate={date}
-                initialStaffId={staffFilter === 'ALL' ? undefined : staffFilter}
+                knownServiceIds={knownServiceIds}
             />
 
             <AppointmentDetailsSheet

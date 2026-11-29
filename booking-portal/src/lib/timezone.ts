@@ -187,3 +187,17 @@ export function formatCurrency(
         minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
     }).format(amount);
 }
+
+/** Convierte unidades menores (centavos) a unidades decimales. */
+export function minorToUnits(minor: number): number {
+    return minor / 100;
+}
+
+/** Formatea un importe en unidades menores usando la moneda indicada. */
+export function formatMinorCurrency(
+    minor: number,
+    currency: string,
+    locale = 'es-SV'
+): string {
+    return formatCurrency(minorToUnits(minor), currency, locale);
+}

@@ -1,0 +1,51 @@
+import { defineConfig, devices } from '@playwright/test';
+import {
+  API_PORT,
+  BRANCH_ID,
+  BUSINESS_ID,
+  PUBLIC_SLUG,
+  TEST_DATABASE_URL,
+  WEB_PORT,
+} from './e2e-business/fixtures';
+
+export default defineConfig({
+  testDir: './e2e-business',
+  fullyParallel: false,
+  workers: 1,
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  reporter: 'list',
+  timeout: 60_000,
+  use: {
+    baseURL: `http://127.0.0.1:${WEB_PORT}`,
+    trace: 'retain-on-failure',
+  },
+  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  webServer: {
+    command: 'bash e2e-business/start-all.sh',
+    url: `http://127.0.0.1:${WEB_PORT}`,
+    reuseExistingServer: false,
+    timeout: 180_000,
+    env: {
+      ...process.env,
+      DATABASE_URL: TEST_DATABASE_URL,
+      PORT: String(API_PORT),
+      WEB_PORT: String(WEB_PORT),
+      HOST: '127.0.0.1',
+      STRIPE_SECRET_KEY: 'sk_test_business_e2e',
+      STRIPE_WEBHOOK_SECRET: 'whsec_business_e2e',
+      PGHOST: process.env.PGHOST ?? '127.0.0.1',
+      PGPORT: process.env.PGPORT ?? '5432',
+      PGUSER: process.env.PGUSER ?? 'postgres',
+      PGPASSWORD: process.env.PGPASSWORD ?? 'postgres',
+      NEXT_DIST_DIR: '.next-e2e',
+      NEXT_PUBLIC_API_URL: `http://127.0.0.1:${API_PORT}`,
+      NEXT_PUBLIC_BUSINESS_ID: BUSINESS_ID,
+      NEXT_PUBLIC_BRANCH_ID: BRANCH_ID,
+      NEXT_PUBLIC_BUSINESS_SLUG: PUBLIC_SLUG,
+      BUSINESS_NAME: 'Mi Barbería 503',
+      BUSINESS_CURRENCY: 'USD',
+      NEXT_PUBLIC_USE_MOCKS: 'false',
+    },
+  },
+});

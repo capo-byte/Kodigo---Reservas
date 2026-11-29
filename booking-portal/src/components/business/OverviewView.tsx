@@ -2,249 +2,259 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useQuery } from '@tanstack/react-query';
 import {
     ArrowRight,
-    Ban,
     CalendarDays,
     CalendarPlus,
+    CheckCircle2,
     CircleDollarSign,
     Clock,
-    Gauge,
     Plus,
+    ReceiptText,
+    RefreshCw,
     Scissors,
-    UserPlus,
+    UserCheck,
     UserX,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useBusiness } from '@/components/business/BusinessProvider';
 import { AppointmentDetailsSheet } from '@/components/business/AppointmentDetailsSheet';
-import { AppointmentFormSheet } from '@/components/business/AppointmentFormSheet';
-import { BlockTimeSheet } from '@/components/business/BlockTimeSheet';
+import { ReservationFormSheet } from '@/components/business/ReservationFormSheet';
 import {
     EmptyState,
     ErrorPanel,
     LoadingPanel,
     PageHeader,
-    StaffAvatar,
-    StatusBadge,
     StatCard,
+    StatusBadge,
     useNow,
 } from '@/components/business/shared';
 import {
     addDaysToDateKey,
-    formatCurrency,
     formatDateKey,
+    formatMinorCurrency,
     formatSalonDateTime,
-    getDayOfWeek,
     getSalonDateKey,
     getTodayDateKey,
-    timeLabelToMinutes,
 } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
-import { Appointment } from '@/types/booking.contracts';
+import { businessKeys, businessService } from '@/services/business.service';
+import {
+    BusinessAgendaAppointment,
+    BusinessPaymentReview,
+} from '@/types/booking.contracts';
 
 function capitalize(value: string): string {
     return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
+function errorMessage(error: unknown): string {
+    return error instanceof Error
+        ? error.message
+        : 'No se pudo consultar el resumen.';
+}
+
+function serviceLabel(serviceId: string): string {
+    return `Servicio ${serviceId.slice(0, 8)}`;
+}
+
+const REVIEW_REASONS: Record<BusinessPaymentReview['reason'], string> = {
+    pending: 'Pago pendiente',
+    failed: 'Pago fallido',
+    late: 'Pago tardío',
+    duplicate: 'Posible duplicado',
+};
+
 export function OverviewView() {
-    const { data, isLoading, isError, refetch } = useBusiness();
+    const { connection, profile } = useBusiness();
     const now = useNow();
-    const timezone = data?.salon.timezone ?? 'America/El_Salvador';
+    const todayKey = useMemo(
+        () => getTodayDateKey(profile.timezone),
+        [profile.timezone]
+    );
+    const nextDays = useMemo(
+        () =>
+            Array.from({ length: 7 }, (_, index) =>
+                addDaysToDateKey(todayKey, index)
+            ),
+        [todayKey]
+    );
 
     const [selectedAppointment, setSelectedAppointment] =
-        useState<Appointment | null>(null);
+        useState<BusinessAgendaAppointment | null>(null);
     const [detailsOpen, setDetailsOpen] = useState(false);
     const [formOpen, setFormOpen] = useState(false);
-    const [blockOpen, setBlockOpen] = useState(false);
 
-    const todayKey = useMemo(() => getTodayDateKey(timezone), [timezone]);
+    const overviewQuery = useQuery({
+        queryKey: businessKeys.overview(connection, todayKey),
+        queryFn: async () => {
+            const [appointments, income, reviews] = await Promise.all([
+                businessService.getAgendaRange(connection, nextDays),
+                businessService.getIncome(connection),
+                businessService.getPaymentReviews(connection),
+            ]);
+            return { appointments, income, reviews };
+        },
+        refetchInterval: 60_000,
+    });
 
     const dashboard = useMemo(() => {
-        if (!data) {
-            return null;
-        }
-
-        const { salon, appointments, businessHours } = data;
-        const activeStaff = salon.staff.filter(
-            (member) => member.isActive !== false
-        );
+        if (!overviewQuery.data) return null;
+        const { appointments, income, reviews } = overviewQuery.data;
 
         const todayAppointments = appointments
             .filter(
                 (appointment) =>
-                    getSalonDateKey(appointment.startTime, salon.timezone) ===
-                    todayKey
+                    getSalonDateKey(
+                        appointment.startsAt,
+                        profile.timezone
+                    ) === todayKey
             )
             .sort(
                 (a, b) =>
-                    new Date(a.startTime).getTime() -
-                    new Date(b.startTime).getTime()
+                    new Date(a.startsAt).getTime() -
+                    new Date(b.startsAt).getTime()
             );
 
-        const todayActive = todayAppointments.filter((appointment) =>
-            ['CONFIRMED', 'PENDING_PAYMENT'].includes(appointment.status)
-        );
-        const todayBooked = todayAppointments.filter(
-            (appointment) => appointment.status !== 'CANCELLED'
-        );
-        const todayNoShows = todayAppointments.filter(
-            (appointment) => appointment.status === 'NO_SHOW'
-        );
-        const todayRevenue = todayBooked.reduce(
-            (total, appointment) => total + appointment.price,
+        const confirmedToday = todayAppointments.filter(
+            (appointment) => appointment.status === 'confirmed'
+        ).length;
+        const completedToday = todayAppointments.filter(
+            (appointment) => appointment.status === 'completed'
+        ).length;
+        const noShowToday = todayAppointments.filter(
+            (appointment) => appointment.status === 'no_show'
+        ).length;
+        const pendingToday = todayAppointments.filter(
+            (appointment) => appointment.status === 'pending'
+        ).length;
+
+        const gross = income.reduce(
+            (total, entry) => total + entry.grossMinor,
             0
         );
-
-        const schedule = businessHours.days.find(
-            (day) => day.dayOfWeek === getDayOfWeek(todayKey)
+        const refunded = income.reduce(
+            (total, entry) => total + entry.refundedMinor,
+            0
         );
-        const availableMinutes =
-            schedule?.isOpen && activeStaff.length > 0
-                ? (timeLabelToMinutes(schedule.closeTime) -
-                      timeLabelToMinutes(schedule.openTime)) *
-                  activeStaff.length
-                : 0;
-        const bookedMinutes = todayBooked.reduce((total, appointment) => {
-            const duration =
-                (new Date(appointment.endTime).getTime() -
-                    new Date(appointment.startTime).getTime()) /
-                60_000;
-            return total + duration;
-        }, 0);
-        const occupancy =
-            availableMinutes > 0
-                ? Math.min(100, Math.round((bookedMinutes / availableMinutes) * 100))
-                : 0;
-
-        const weekStart = addDaysToDateKey(todayKey, -6);
-        const noShowsThisWeek = appointments.filter(
-            (appointment) =>
-                appointment.status === 'NO_SHOW' &&
-                getSalonDateKey(appointment.startTime, salon.timezone) >=
-                    weekStart &&
-                getSalonDateKey(appointment.startTime, salon.timezone) <=
-                    todayKey
-        ).length;
 
         const upcoming = appointments
             .filter(
                 (appointment) =>
-                    ['CONFIRMED', 'PENDING_PAYMENT'].includes(
-                        appointment.status
-                    ) &&
-                    new Date(appointment.startTime).getTime() >= now
+                    ['confirmed', 'pending'].includes(appointment.status) &&
+                    new Date(appointment.startsAt).getTime() >= now
             )
             .sort(
                 (a, b) =>
-                    new Date(a.startTime).getTime() -
-                    new Date(b.startTime).getTime()
+                    new Date(a.startsAt).getTime() -
+                    new Date(b.startsAt).getTime()
             )
-            .slice(0, 6);
+            .slice(0, 5);
 
-        const revenueSeries = Array.from({ length: 7 }, (_, index) => {
-            const dateKey = addDaysToDateKey(todayKey, index - 6);
-            const total = appointments
-                .filter(
-                    (appointment) =>
-                        getSalonDateKey(
-                            appointment.startTime,
-                            salon.timezone
-                        ) === dateKey &&
-                        appointment.status !== 'CANCELLED'
-                )
-                .reduce((sum, appointment) => sum + appointment.price, 0);
+        const weekCounts = nextDays.map((dateKey) => {
+            const count = appointments.filter(
+                (appointment) =>
+                    getSalonDateKey(
+                        appointment.startsAt,
+                        profile.timezone
+                    ) === dateKey
+            ).length;
             return {
                 dateKey,
-                total,
+                count,
                 label: capitalize(
-                    formatDateKey(dateKey, salon.timezone, 'EEE').replace('.', '')
+                    formatDateKey(dateKey, profile.timezone, 'EEE').replace(
+                        '.',
+                        ''
+                    )
                 ),
                 isToday: dateKey === todayKey,
             };
         });
-        const maxRevenue = Math.max(...revenueSeries.map((item) => item.total), 1);
-        const weekRevenue = revenueSeries.reduce(
-            (total, item) => total + item.total,
-            0
-        );
-
-        const teamToday = activeStaff.map((member) => {
-            const memberToday = todayAppointments
-                .filter(
-                    (appointment) =>
-                        appointment.staffId === member.id &&
-                        appointment.status !== 'CANCELLED'
-                )
-                .sort(
-                    (a, b) =>
-                        new Date(a.startTime).getTime() -
-                        new Date(b.startTime).getTime()
-                );
-            const next = memberToday.find(
-                (appointment) =>
-                    new Date(appointment.startTime).getTime() >= now
-            );
-
-            return {
-                member,
-                count: memberToday.length,
-                next,
-            };
-        });
+        const maxCount = Math.max(...weekCounts.map((item) => item.count), 1);
 
         return {
             todayAppointments,
-            todayActive,
-            todayBooked,
-            todayNoShows,
-            todayRevenue,
-            occupancy,
-            noShowsThisWeek,
+            confirmedToday,
+            completedToday,
+            noShowToday,
+            pendingToday,
+            gross,
+            refunded,
+            net: gross - refunded,
+            income,
+            reviews,
             upcoming,
-            revenueSeries,
-            maxRevenue,
-            weekRevenue,
-            teamToday,
+            weekCounts,
+            maxCount,
         };
-    }, [data, todayKey, now]);
+    }, [overviewQuery.data, nextDays, profile.timezone, todayKey, now]);
 
-    if (isLoading) {
+    const knownServiceIds = useMemo(
+        () =>
+            Array.from(
+                new Set(
+                    (dashboard?.todayAppointments ?? []).map(
+                        (appointment) => appointment.serviceId
+                    )
+                )
+            ),
+        [dashboard?.todayAppointments]
+    );
+
+    if (overviewQuery.isLoading) {
         return <LoadingPanel label="Cargando resumen del negocio…" />;
     }
 
-    if (isError || !data || !dashboard) {
-        return <ErrorPanel onRetry={() => refetch()} />;
+    if (overviewQuery.isError || !dashboard) {
+        return (
+            <ErrorPanel
+                message={errorMessage(overviewQuery.error)}
+                onRetry={() => overviewQuery.refetch()}
+            />
+        );
     }
 
-    const { salon } = data;
-    const base = `/negocio/${salon.slug}`;
+    const base = `/negocio/${profile.slug}`;
     const todayLabel = capitalize(
-        formatDateKey(todayKey, salon.timezone, "EEEE d 'de' MMMM")
+        formatDateKey(todayKey, profile.timezone, "EEEE d 'de' MMMM")
     );
     const hour = Number(
-        formatSalonDateTime(new Date(now).toISOString(), salon.timezone, 'H')
+        formatSalonDateTime(new Date(now).toISOString(), profile.timezone, 'H')
     );
     const greeting =
-        hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
+        now === 0
+            ? 'Buenos días'
+            : hour < 12
+              ? 'Buenos días'
+              : hour < 19
+                ? 'Buenas tardes'
+                : 'Buenas noches';
 
     return (
         <div className="space-y-5">
             <PageHeader
-                title={`${greeting}, Carlos`}
-                description={`${todayLabel} · Esto es lo que está pasando en ${salon.name}.`}
+                title={greeting}
+                description={`${todayLabel} · Resumen operativo de ${profile.name}.`}
             >
                 <Button
                     type="button"
                     variant="outline"
-                    onClick={() => setBlockOpen(true)}
+                    onClick={() => overviewQuery.refetch()}
+                    disabled={overviewQuery.isFetching}
                 >
-                    <Ban className="h-4 w-4" />
-                    Bloquear horario
+                    <RefreshCw
+                        className={cn(
+                            'h-4 w-4',
+                            overviewQuery.isFetching && 'animate-spin'
+                        )}
+                    />
+                    Actualizar
                 </Button>
                 <Button type="button" onClick={() => setFormOpen(true)}>
                     <Plus className="h-4 w-4" />
-                    Nueva cita
+                    Nueva reserva
                 </Button>
             </PageHeader>
 
@@ -252,28 +262,28 @@ export function OverviewView() {
                 <StatCard
                     label="Citas de hoy"
                     value={dashboard.todayAppointments.length}
-                    helper={`${dashboard.todayActive.length} activas por atender`}
+                    helper={`${dashboard.pendingToday} con pago pendiente`}
                     icon={CalendarDays}
                     tone="violet"
                 />
                 <StatCard
-                    label="Ingresos estimados"
-                    value={formatCurrency(dashboard.todayRevenue, salon.currency)}
-                    helper="Citas de hoy no canceladas"
-                    icon={CircleDollarSign}
+                    label="Confirmadas"
+                    value={dashboard.confirmedToday}
+                    helper="Listas para atender"
+                    icon={UserCheck}
                     tone="emerald"
                 />
                 <StatCard
-                    label="Ocupación de hoy"
-                    value={`${dashboard.occupancy}%`}
-                    helper="Tiempo reservado del equipo"
-                    icon={Gauge}
+                    label="Atendidas"
+                    value={dashboard.completedToday}
+                    helper="Registradas hoy"
+                    icon={CheckCircle2}
                     tone="sky"
                 />
                 <StatCard
                     label="Inasistencias"
-                    value={dashboard.noShowsThisWeek}
-                    helper="Últimos 7 días"
+                    value={dashboard.noShowToday}
+                    helper="Registradas hoy"
                     icon={UserX}
                     tone="rose"
                 />
@@ -284,9 +294,12 @@ export function OverviewView() {
                     <section className="overflow-hidden rounded-xl border bg-card">
                         <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
                             <div>
-                                <h2 className="text-sm font-semibold">Agenda de hoy</h2>
+                                <h2 className="text-sm font-semibold">
+                                    Agenda de hoy
+                                </h2>
                                 <p className="text-[11px] text-muted-foreground">
-                                    {dashboard.todayAppointments.length} citas agendadas
+                                    {dashboard.todayAppointments.length} citas
+                                    agendadas
                                 </p>
                             </div>
                             <Link
@@ -303,7 +316,7 @@ export function OverviewView() {
                                 <EmptyState
                                     icon={CalendarPlus}
                                     title="Sin citas para hoy"
-                                    description="Crea una cita manual o comparte tu página de reservas."
+                                    description="Crea una reserva con el flujo público de la API o comparte tu página de reservas."
                                     action={
                                         <Button
                                             type="button"
@@ -311,51 +324,50 @@ export function OverviewView() {
                                             onClick={() => setFormOpen(true)}
                                         >
                                             <Plus className="h-4 w-4" />
-                                            Nueva cita
+                                            Nueva reserva
                                         </Button>
                                     }
                                 />
                             </div>
                         ) : (
                             <div className="max-h-[28rem] divide-y overflow-y-auto">
-                                {dashboard.todayAppointments.map((appointment) => {
-                                    const member = salon.staff.find(
-                                        (item) => item.id === appointment.staffId
-                                    );
-
-                                    return (
+                                {dashboard.todayAppointments.map(
+                                    (appointment) => (
                                         <button
                                             key={appointment.id}
                                             type="button"
                                             onClick={() => {
-                                                setSelectedAppointment(appointment);
+                                                setSelectedAppointment(
+                                                    appointment
+                                                );
                                                 setDetailsOpen(true);
                                             }}
                                             className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-muted/40"
                                         >
                                             <div className="w-14 shrink-0 text-[11px] font-semibold">
                                                 {formatSalonDateTime(
-                                                    appointment.startTime,
-                                                    salon.timezone,
-                                                    'h:mm a'
+                                                    appointment.startsAt,
+                                                    profile.timezone,
+                                                    'HH:mm'
                                                 )}
                                             </div>
-                                            <StaffAvatar staff={member} size="sm" />
                                             <div className="min-w-0 flex-1">
                                                 <p className="truncate text-xs font-medium">
-                                                    {appointment.clientName}
+                                                    {appointment.firstName}{' '}
+                                                    {appointment.lastName}
                                                 </p>
                                                 <p className="truncate text-[10px] text-muted-foreground">
-                                                    {appointment.serviceName} ·{' '}
-                                                    {appointment.staffName}
+                                                    {serviceLabel(
+                                                        appointment.serviceId
+                                                    )}
                                                 </p>
                                             </div>
                                             <StatusBadge
                                                 status={appointment.status}
                                             />
                                         </button>
-                                    );
-                                })}
+                                    )
+                                )}
                             </div>
                         )}
                     </section>
@@ -364,26 +376,23 @@ export function OverviewView() {
                         <div className="flex items-center justify-between gap-3 border-b px-4 py-3">
                             <div>
                                 <h2 className="text-sm font-semibold">
-                                    Ingresos · últimos 7 días
+                                    Próximos 7 días
                                 </h2>
                                 <p className="text-[11px] text-muted-foreground">
-                                    Total {formatCurrency(dashboard.weekRevenue, salon.currency)}
+                                    Citas registradas por día
                                 </p>
                             </div>
-                            <Gauge className="h-4 w-4 text-muted-foreground" />
+                            <CalendarDays className="h-4 w-4 text-muted-foreground" />
                         </div>
                         <div className="flex h-40 items-end gap-2 px-4 pb-3 pt-5">
-                            {dashboard.revenueSeries.map((item) => (
+                            {dashboard.weekCounts.map((item) => (
                                 <div
                                     key={item.dateKey}
                                     className="flex min-w-0 flex-1 flex-col items-center gap-1.5"
                                 >
                                     <div
                                         className="flex w-full flex-1 items-end"
-                                        title={`${item.label}: ${formatCurrency(
-                                            item.total,
-                                            salon.currency
-                                        )}`}
+                                        title={`${item.label}: ${item.count} citas`}
                                     >
                                         <div
                                             className={cn(
@@ -395,8 +404,8 @@ export function OverviewView() {
                                             style={{
                                                 height: `${Math.max(
                                                     4,
-                                                    (item.total /
-                                                        dashboard.maxRevenue) *
+                                                    (item.count /
+                                                        dashboard.maxCount) *
                                                         100
                                                 )}%`,
                                             }}
@@ -412,16 +421,205 @@ export function OverviewView() {
                                     >
                                         {item.label}
                                     </span>
+                                    <span className="text-[10px] text-muted-foreground">
+                                        {item.count}
+                                    </span>
                                 </div>
                             ))}
                         </div>
+                    </section>
+
+                    <section className="overflow-hidden rounded-xl border bg-card">
+                        <div className="flex items-center justify-between border-b px-4 py-3">
+                            <div>
+                                <h2 className="text-sm font-semibold">
+                                    Próximas citas
+                                </h2>
+                                <p className="text-[11px] text-muted-foreground">
+                                    Confirmadas o con pago pendiente
+                                </p>
+                            </div>
+                            <Link
+                                href={`${base}/agenda`}
+                                className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                            >
+                                Ver todas
+                            </Link>
+                        </div>
+                        {dashboard.upcoming.length === 0 ? (
+                            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
+                                No hay citas próximas en los siguientes 7 días.
+                            </p>
+                        ) : (
+                            <div className="divide-y">
+                                {dashboard.upcoming.map((appointment) => (
+                                    <button
+                                        key={appointment.id}
+                                        type="button"
+                                        onClick={() => {
+                                            setSelectedAppointment(
+                                                appointment
+                                            );
+                                            setDetailsOpen(true);
+                                        }}
+                                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left transition-colors hover:bg-muted/40"
+                                    >
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-xs font-medium">
+                                                {appointment.firstName}{' '}
+                                                {appointment.lastName}
+                                            </p>
+                                            <p className="truncate text-[10px] capitalize text-muted-foreground">
+                                                {formatDateKey(
+                                                    getSalonDateKey(
+                                                        appointment.startsAt,
+                                                        profile.timezone
+                                                    ),
+                                                    profile.timezone,
+                                                    'EEE d MMM'
+                                                )}{' '}
+                                                ·{' '}
+                                                {formatSalonDateTime(
+                                                    appointment.startsAt,
+                                                    profile.timezone,
+                                                    'HH:mm'
+                                                )}
+                                            </p>
+                                        </div>
+                                        <Clock className="h-3 w-3 shrink-0 text-muted-foreground" />
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </section>
                 </div>
 
                 <div className="space-y-4">
                     <section className="overflow-hidden rounded-xl border bg-card">
                         <div className="border-b px-4 py-3">
-                            <h2 className="text-sm font-semibold">Acciones rápidas</h2>
+                            <h2 className="flex items-center gap-2 text-sm font-semibold">
+                                <CircleDollarSign className="h-4 w-4 text-muted-foreground" />
+                                Ingresos registrados
+                            </h2>
+                            <p className="text-[11px] text-muted-foreground">
+                                Totales históricos de la sucursal
+                            </p>
+                        </div>
+                        <div className="space-y-3 px-4 py-3">
+                            <div className="flex items-end justify-between gap-3">
+                                <div>
+                                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                                        Neto
+                                    </p>
+                                    <p className="text-2xl font-semibold">
+                                        {formatMinorCurrency(
+                                            dashboard.net,
+                                            profile.currency
+                                        )}
+                                    </p>
+                                </div>
+                                <div className="text-right text-[11px] text-muted-foreground">
+                                    <p>
+                                        Bruto{' '}
+                                        {formatMinorCurrency(
+                                            dashboard.gross,
+                                            profile.currency
+                                        )}
+                                    </p>
+                                    <p>
+                                        Reembolsado{' '}
+                                        {formatMinorCurrency(
+                                            dashboard.refunded,
+                                            profile.currency
+                                        )}
+                                    </p>
+                                </div>
+                            </div>
+                            <div className="space-y-1.5 border-t pt-2">
+                                {dashboard.income.length === 0 ? (
+                                    <p className="text-[11px] text-muted-foreground">
+                                        La API no reporta pagos todavía.
+                                    </p>
+                                ) : (
+                                    dashboard.income.map((entry) => (
+                                        <div
+                                            key={entry.recipient}
+                                            className="flex items-center justify-between text-[11px]"
+                                        >
+                                            <span className="text-muted-foreground">
+                                                {entry.recipient === 'branch'
+                                                    ? 'Sucursal'
+                                                    : 'Plataforma'}
+                                            </span>
+                                            <span className="font-medium">
+                                                {formatMinorCurrency(
+                                                    entry.grossMinor,
+                                                    profile.currency
+                                                )}
+                                            </span>
+                                        </div>
+                                    ))
+                                )}
+                            </div>
+                        </div>
+                    </section>
+
+                    <section className="overflow-hidden rounded-xl border bg-card">
+                        <div className="flex items-center justify-between border-b px-4 py-3">
+                            <div>
+                                <h2 className="text-sm font-semibold">
+                                    Pagos por revisar
+                                </h2>
+                                <p className="text-[11px] text-muted-foreground">
+                                    {dashboard.reviews.length} incidencias abiertas
+                                </p>
+                            </div>
+                            <Link
+                                href={`${base}/pagos`}
+                                className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                            >
+                                Gestionar
+                            </Link>
+                        </div>
+                        {dashboard.reviews.length === 0 ? (
+                            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
+                                No hay pagos pendientes de revisión.
+                            </p>
+                        ) : (
+                            <div className="divide-y">
+                                {dashboard.reviews.slice(0, 4).map((review) => (
+                                    <div
+                                        key={review.id}
+                                        className="flex items-center gap-2.5 px-4 py-2.5"
+                                    >
+                                        <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-300">
+                                            <ReceiptText className="h-3.5 w-3.5" />
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                            <p className="truncate text-xs font-medium">
+                                                {REVIEW_REASONS[review.reason]}
+                                            </p>
+                                            <p className="truncate text-[10px] text-muted-foreground">
+                                                {review.reference}
+                                            </p>
+                                        </div>
+                                        <span className="text-[11px] font-medium">
+                                            {formatMinorCurrency(
+                                                review.amountMinor,
+                                                profile.currency
+                                            )}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </section>
+
+                    <section className="overflow-hidden rounded-xl border bg-card">
+                        <div className="border-b px-4 py-3">
+                            <h2 className="text-sm font-semibold">
+                                Acciones rápidas
+                            </h2>
                             <p className="text-[11px] text-muted-foreground">
                                 Atajos para la operación diaria
                             </p>
@@ -437,167 +635,76 @@ export function OverviewView() {
                                 </span>
                                 <span className="min-w-0 flex-1">
                                     <span className="block text-xs font-medium">
-                                        Nueva cita manual
+                                        Nueva reserva
                                     </span>
                                     <span className="block text-[10px] text-muted-foreground">
-                                        Teléfono, WhatsApp o recepción
+                                        Flujo público de la API
                                     </span>
                                 </span>
                                 <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
                             </button>
-                            <button
-                                type="button"
-                                onClick={() => setBlockOpen(true)}
-                                className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left transition-colors hover:bg-muted/40"
+                            <Link
+                                href={`${base}/agenda`}
+                                className="flex items-center gap-2.5 px-4 py-2.5 transition-colors hover:bg-muted/40"
                             >
-                                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                                    <Ban className="h-3.5 w-3.5" />
+                                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300">
+                                    <CalendarDays className="h-3.5 w-3.5" />
                                 </span>
                                 <span className="min-w-0 flex-1">
                                     <span className="block text-xs font-medium">
-                                        Bloquear horario
+                                        Revisar agenda
                                     </span>
                                     <span className="block text-[10px] text-muted-foreground">
-                                        Descansos y tareas internas
+                                        Día y semana
                                     </span>
                                 </span>
                                 <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
-                            </button>
+                            </Link>
+                            <Link
+                                href={`${base}/pagos`}
+                                className="flex items-center gap-2.5 px-4 py-2.5 transition-colors hover:bg-muted/40"
+                            >
+                                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-300">
+                                    <ReceiptText className="h-3.5 w-3.5" />
+                                </span>
+                                <span className="min-w-0 flex-1">
+                                    <span className="block text-xs font-medium">
+                                        Ingresos y reembolsos
+                                    </span>
+                                    <span className="block text-[10px] text-muted-foreground">
+                                        Revisiones y totales
+                                    </span>
+                                </span>
+                                <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
+                            </Link>
                             <Link
                                 href={`${base}/servicios`}
                                 className="flex items-center gap-2.5 px-4 py-2.5 transition-colors hover:bg-muted/40"
                             >
-                                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300">
+                                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-300">
                                     <Scissors className="h-3.5 w-3.5" />
                                 </span>
                                 <span className="min-w-0 flex-1">
                                     <span className="block text-xs font-medium">
-                                        Administrar servicios
+                                        Actualizar tarifa
                                     </span>
                                     <span className="block text-[10px] text-muted-foreground">
-                                        Tarifas, duraciones y equipo
+                                        Precio por UUID de servicio
                                     </span>
                                 </span>
                                 <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
                             </Link>
-                            <Link
-                                href={`${base}/clientes`}
-                                className="flex items-center gap-2.5 px-4 py-2.5 transition-colors hover:bg-muted/40"
-                            >
-                                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-300">
-                                    <UserPlus className="h-3.5 w-3.5" />
-                                </span>
-                                <span className="min-w-0 flex-1">
-                                    <span className="block text-xs font-medium">
-                                        Registrar cliente
-                                    </span>
-                                    <span className="block text-[10px] text-muted-foreground">
-                                        Historial y preferencias
-                                    </span>
-                                </span>
-                                <ArrowRight className="h-3.5 w-3.5 text-muted-foreground" />
-                            </Link>
-                        </div>
-                    </section>
-
-                    <section className="overflow-hidden rounded-xl border bg-card">
-                        <div className="flex items-center justify-between border-b px-4 py-3">
-                            <h2 className="text-sm font-semibold">Próximas citas</h2>
-                            <Link
-                                href={`${base}/agenda`}
-                                className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
-                            >
-                                Ver todas
-                            </Link>
-                        </div>
-                        {dashboard.upcoming.length === 0 ? (
-                            <p className="px-4 py-6 text-center text-[11px] text-muted-foreground">
-                                No hay citas próximas.
-                            </p>
-                        ) : (
-                            <div className="divide-y">
-                                {dashboard.upcoming.slice(0, 4).map((appointment) => (
-                                    <button
-                                        key={appointment.id}
-                                        type="button"
-                                        onClick={() => {
-                                            setSelectedAppointment(appointment);
-                                            setDetailsOpen(true);
-                                        }}
-                                        className="flex w-full items-center gap-2.5 px-4 py-2.5 text-left transition-colors hover:bg-muted/40"
-                                    >
-                                        <div className="min-w-0 flex-1">
-                                            <p className="truncate text-xs font-medium">
-                                                {appointment.clientName}
-                                            </p>
-                                            <p className="truncate text-[10px] capitalize text-muted-foreground">
-                                                {formatDateKey(
-                                                    getSalonDateKey(
-                                                        appointment.startTime,
-                                                        salon.timezone
-                                                    ),
-                                                    salon.timezone,
-                                                    'EEE d MMM'
-                                                )}{' '}
-                                                ·{' '}
-                                                {formatSalonDateTime(
-                                                    appointment.startTime,
-                                                    salon.timezone,
-                                                    'h:mm a'
-                                                )}
-                                            </p>
-                                        </div>
-                                        <Clock className="h-3 w-3 shrink-0 text-muted-foreground" />
-                                    </button>
-                                ))}
-                            </div>
-                        )}
-                    </section>
-
-                    <section className="overflow-hidden rounded-xl border bg-card">
-                        <div className="border-b px-4 py-3">
-                            <h2 className="text-sm font-semibold">Equipo hoy</h2>
-                            <p className="text-[11px] text-muted-foreground">
-                                Carga de trabajo por especialista
-                            </p>
-                        </div>
-                        <div className="divide-y">
-                            {dashboard.teamToday.map(({ member, count, next }) => (
-                                <div
-                                    key={member.id}
-                                    className="flex items-center gap-2.5 px-4 py-2.5"
-                                >
-                                    <StaffAvatar staff={member} size="sm" />
-                                    <div className="min-w-0 flex-1">
-                                        <p className="truncate text-xs font-medium">
-                                            {member.name}
-                                        </p>
-                                        <p className="truncate text-[10px] text-muted-foreground">
-                                            {next
-                                                ? `Próxima ${formatSalonDateTime(
-                                                      next.startTime,
-                                                      salon.timezone,
-                                                      'h:mm a'
-                                                  )}`
-                                                : 'Sin más citas hoy'}
-                                        </p>
-                                    </div>
-                                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                        {count}
-                                    </span>
-                                </div>
-                            ))}
                         </div>
                     </section>
                 </div>
             </div>
 
-            <AppointmentFormSheet open={formOpen} onOpenChange={setFormOpen} />
-            <BlockTimeSheet
-                open={blockOpen}
-                onOpenChange={setBlockOpen}
-                initialDate={todayKey}
+            <ReservationFormSheet
+                open={formOpen}
+                onOpenChange={setFormOpen}
+                knownServiceIds={knownServiceIds}
             />
+
             <AppointmentDetailsSheet
                 appointment={selectedAppointment}
                 open={detailsOpen}
