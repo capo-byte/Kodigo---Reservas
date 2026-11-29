@@ -1,43 +1,86 @@
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
 
-## Panel de negocio (rama `frontend-business`)
+## Panel de negocio
 
-El panel administrativo está disponible en:
+El panel administrativo está conectado a la API Fastify real. Rutas:
 
 ```text
-/negocio/[slug]                 → Resumen y métricas del día
-/negocio/[slug]/agenda          → Agenda diaria y semanal interactiva
-/negocio/[slug]/servicios       → CRUD de servicios, tarifas y duraciones
-/negocio/[slug]/personal        → CRUD de especialistas y días de trabajo
-/negocio/[slug]/clientes        → Gestión e historial de clientes
-/negocio/[slug]/configuracion   → Horarios, políticas y perfil del salón
+/negocio/[slug]           → Resumen del día, ingresos y revisiones
+/negocio/[slug]/agenda    → Agenda diaria y semanal
+/negocio/[slug]/pagos     → Ingresos, revisiones y reembolsos
+/negocio/[slug]/servicios → Actualización de tarifas por UUID
 ```
 
-Por ejemplo, con el salón de prueba: [`/negocio/barberia-studio-sv`](/negocio/barberia-studio-sv).
+Por ejemplo: [`/negocio/mibarberia503`](/negocio/mibarberia503).
 
-### Funcionalidad incluida
+### Conexión con la API
 
-- Agenda visual con vistas **día** y **semana**, filtro por especialista y línea de hora actual.
-- **Crear citas manuales** haciendo clic en un espacio libre o desde el botón «Nueva cita».
-- **Reprogramar arrastrando** una cita a otro horario, día o columna de especialista.
-- **Bloquear horarios** (almuerzos, reuniones, ausencias) y quitarlos desde la agenda.
-- Acciones de cita: marcar **atendida**, **inasistencia**, **cancelar**, reprogramar o eliminar.
-- CRUD de servicios con precio, duración, categoría y especialistas habilitados.
-- CRUD de personal con datos de contacto, color de agenda, días de trabajo y activación.
-- Gestión de clientes con búsqueda, filtros, historial, notas internas y próxima cita.
-- Configuración de horario de atención, intervalo de slots, política de pago y política de cancelación.
+La API no expone un endpoint de login ni un directorio de negocios/sucursales. Por eso el
+panel abre una pantalla de conexión donde se ingresan:
 
-### Datos y futura integración con la API
+- `businessId` y `branchId` (UUID de `businesses` y `branches`).
+- El identificador público (`mibarberia503`), usado por las rutas públicas de disponibilidad y reservas.
+- El token Bearer emitido por el backend.
 
-Toda la capa de datos del panel vive en `src/services/business.service.ts` y sus tipos en
-`src/types/booking.contracts.ts`. Actualmente usa datos mock deterministas
-(`src/services/mocks/business.mock.ts`), incluyendo citas relativas a la fecha actual. Para
-conectar la API real basta con reemplazar las implementaciones de `businessService` por
-llamadas a `apiClient`, manteniendo las firmas y los tipos de `BusinessSnapshot`.
+El token se guarda **solo en `sessionStorage`** de la pestaña, nunca en el repositorio ni en
+variables `NEXT_PUBLIC_*`, y la API valida negocio, sucursal y rol en cada operación. Para
+desconectar, usa el botón del menú lateral.
 
-> El panel de negocio funciona sin variables de entorno. El portal público existente usa
-> `bookingService`; para probarlo con mocks crea un `.env.local` con
-> `NEXT_PUBLIC_USE_MOCKS=true`.
+Configura el frontend en `booking-portal/.env.local` (hay una plantilla en `.env.example`):
+
+```env
+NEXT_PUBLIC_API_URL=http://127.0.0.1:4000
+
+# Opcionales: solo rellenan el formulario de conexión. No son secretos.
+NEXT_PUBLIC_BUSINESS_ID=
+NEXT_PUBLIC_BRANCH_ID=
+NEXT_PUBLIC_BUSINESS_SLUG=mibarberia503
+
+BUSINESS_NAME=Mi Barbería 503
+BUSINESS_CURRENCY=USD
+```
+
+El backend debe estar migrado y con datos. Los pasos para crear negocio, sucursal, servicios,
+usuario y token están en
+[`docs/arquitectura.md`](../docs/arquitectura.md#datos-iniciales).
+
+### Flujos soportados por el backend
+
+| Vista | Operaciones |
+|---|---|
+| Resumen | Agenda de hoy y de 7 días, conteo de citas, ingresos históricos y revisiones de pago. |
+| Agenda | Día/semana, crear reserva pública, reprogramar (formulario o arrastrando), completar, inasistencia y registrar pago. |
+| Pagos | Totales por receptor, autorizar y emitir reembolsos de pagos en revisión. |
+| Tarifas | `PATCH` del precio de un servicio; los UUID se descubren desde la agenda. |
+
+La agenda usa los 20 minutos de duración definidos por el dominio; la API solo devuelve el
+inicio de cada cita. Las fechas locales se interpretan en UTC−6 (`America/El_Salvador`).
+
+### Funciones que el backend no expone y el panel **no** incluye
+
+- Login, directorio de negocios/sucursales o listado de usuarios.
+- Especialistas, salas, equipos o asignación de personal.
+- Catálogo de servicios: listar, crear, renombrar, cambiar duración o eliminar. Solo se actualiza el precio por UUID.
+- Clientes: alta, edición, historial o notas.
+- Bloqueos de horario, horarios de atención y políticas de cancelación.
+- Cancelar o eliminar citas.
+- Ingresos filtrados por fecha o por cita (la API solo entrega totales históricos por receptor).
+
+Los reembolsos requieren dos roles distintos: el token con rol `admin` autoriza y el token con
+rol `receptionist` emite. El panel muestra ambas acciones y la API devuelve `403` si el token
+no tiene el rol correspondiente.
+
+### Verificación
+
+```bash
+cd booking-portal
+pnpm exec tsc --noEmit
+pnpm lint
+pnpm build
+```
+
+Para probar el panel con datos reales, levanta la API (`pnpm dev:api` en la raíz) y el frontend
+(`pnpm dev` en `booking-portal`). El portal público y su flujo de reservas no se modificaron.
 
 ## Getting Started
 
