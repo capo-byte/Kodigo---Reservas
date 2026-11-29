@@ -1,11 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState, type DragEvent } from 'react';
-import { Ban, X } from 'lucide-react';
-import {
-    APPOINTMENT_STATUS_META,
-    StaffAvatar,
-} from '@/components/business/shared';
+import { APPOINTMENT_STATUS_META } from '@/components/business/shared';
 import {
     formatDateKey,
     formatSalonDateTime,
@@ -17,15 +13,11 @@ import {
     minutesToTimeLabel,
 } from '@/lib/timezone';
 import { cn } from '@/lib/utils';
-import {
-    Appointment,
-    BusinessHours,
-    StaffMember,
-    TimeBlock,
-} from '@/types/booking.contracts';
+import { BusinessAgendaAppointment } from '@/types/booking.contracts';
 
+/** La API opera de 8:00 a 17:00; los domingos no hay disponibilidad. */
 const CALENDAR_START_MINUTES = 8 * 60;
-const CALENDAR_END_MINUTES = 20 * 60;
+const CALENDAR_END_MINUTES = 17 * 60;
 const PIXELS_PER_MINUTE = 1.2;
 const SLOT_MINUTES = 30;
 const SLOT_PIXELS = SLOT_MINUTES * PIXELS_PER_MINUTE;
@@ -35,27 +27,15 @@ const CALENDAR_HEIGHT =
 interface AgendaCalendarProps {
     view: 'day' | 'week';
     date: string;
-    staffFilter: string | 'ALL';
-    appointments: Appointment[];
-    staff: StaffMember[];
-    timeBlocks: TimeBlock[];
-    businessHours: BusinessHours;
+    appointments: BusinessAgendaAppointment[];
     timezone: string;
-    onSelectAppointment: (appointment: Appointment) => void;
-    onSlotClick: (dateKey: string, time: string, staffId?: string) => void;
+    onSelectAppointment: (appointment: BusinessAgendaAppointment) => void;
+    onSlotClick: (dateKey: string, time: string) => void;
     onReschedule: (
         appointmentId: string,
         dateKey: string,
-        time: string,
-        staffId?: string
+        time: string
     ) => Promise<void>;
-    onDeleteBlock: (blockId: string) => Promise<void>;
-}
-
-interface CalendarColumn {
-    key: string;
-    dateKey: string;
-    staff?: StaffMember;
 }
 
 function getGeometry(startTime: string, endTime: string, timezone: string) {
@@ -69,23 +49,21 @@ function getGeometry(startTime: string, endTime: string, timezone: string) {
         CALENDAR_HEIGHT,
         (endMinutes - CALENDAR_START_MINUTES) * PIXELS_PER_MINUTE
     );
-    const height = Math.max(28, bottom - top);
-    return { top, height };
+    return { top, height: Math.max(26, bottom - top) };
+}
+
+function shortService(serviceId: string): string {
+    return `Servicio ${serviceId.slice(0, 8)}`;
 }
 
 export function AgendaCalendar({
     view,
     date,
-    staffFilter,
     appointments,
-    staff,
-    timeBlocks,
-    businessHours,
     timezone,
     onSelectAppointment,
     onSlotClick,
     onReschedule,
-    onDeleteBlock,
 }: AgendaCalendarProps) {
     const [draggingId, setDraggingId] = useState<string | null>(null);
     const [dragOverKey, setDragOverKey] = useState<string | null>(null);
@@ -101,61 +79,11 @@ export function AgendaCalendar({
 
     const todayKey = useMemo(() => getTodayDateKey(timezone), [timezone]);
     const weekDates = useMemo(() => getWeekDateKeys(date, 1), [date]);
-    const activeStaff = useMemo(
-        () => staff.filter((member) => member.isActive !== false),
-        [staff]
-    );
-
-    const columns = useMemo<CalendarColumn[]>(() => {
-        if (view === 'week') {
-            return weekDates.map((dateKey) => ({
-                key: dateKey,
-                dateKey,
-            }));
-        }
-
-        const selected =
-            staffFilter === 'ALL'
-                ? activeStaff
-                : activeStaff.filter((member) => member.id === staffFilter);
-
-        if (selected.length === 0) {
-            return [{ key: 'empty', dateKey: date }];
-        }
-
-        return selected.map((member) => ({
-            key: member.id,
-            dateKey: date,
-            staff: member,
-        }));
-    }, [view, weekDates, date, staffFilter, activeStaff]);
-
-    const visibleAppointments = useMemo(
-        () =>
-            appointments.filter(
-                (appointment) =>
-                    (staffFilter === 'ALL' || appointment.staffId === staffFilter) &&
-                    ['CONFIRMED', 'PENDING_PAYMENT', 'COMPLETED', 'NO_SHOW', 'CANCELLED'].includes(
-                        appointment.status
-                    )
-            ),
-        [appointments, staffFilter]
-    );
-
-    const visibleBlocks = useMemo(
-        () =>
-            timeBlocks.filter(
-                (block) =>
-                    block.staffId === 'ALL' ||
-                    staffFilter === 'ALL' ||
-                    block.staffId === staffFilter
-            ),
-        [timeBlocks, staffFilter]
-    );
+    const columns = view === 'week' ? weekDates : [date];
 
     const handleDrop = async (
         event: DragEvent,
-        column: CalendarColumn,
+        columnDate: string,
         minutes: number
     ) => {
         event.preventDefault();
@@ -166,25 +94,27 @@ export function AgendaCalendar({
         setDraggingId(null);
 
         if (!appointmentId) return;
-        const appointment = appointments.find((item) => item.id === appointmentId);
-        if (!appointment) return;
+        const appointment = appointments.find(
+            (item) => item.id === appointmentId
+        );
+        if (!appointment || appointment.status !== 'confirmed') return;
 
         await onReschedule(
             appointmentId,
-            column.dateKey,
-            minutesToTimeLabel(minutes),
-            column.staff?.id
+            columnDate,
+            minutesToTimeLabel(minutes)
         );
     };
 
+    const minWidth = view === 'week' ? 'min-w-[900px]' : 'min-w-[420px]';
     const gridTemplate = `64px repeat(${columns.length}, minmax(${
-        view === 'week' ? '150px' : '190px'
+        view === 'week' ? '150px' : '320px'
     }, 1fr))`;
 
     return (
         <div className="overflow-hidden rounded-xl border bg-card">
             <div className="overflow-x-auto">
-                <div className="min-w-[720px]">
+                <div className={minWidth}>
                     <div
                         className="grid border-b bg-muted/40"
                         style={{ gridTemplateColumns: gridTemplate }}
@@ -192,53 +122,29 @@ export function AgendaCalendar({
                         <div className="px-2 py-3 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                             Hora
                         </div>
-                        {columns.map((column) => {
-                            const isToday = column.dateKey === todayKey;
-                            const isOpen = Boolean(
-                                businessHours.days.find(
-                                    (day) =>
-                                        day.dayOfWeek === getDayOfWeek(column.dateKey)
-                                )?.isOpen
-                            );
-                            const dayAppointments = visibleAppointments.filter(
+                        {columns.map((columnDate) => {
+                            const isToday = columnDate === todayKey;
+                            const isClosed = getDayOfWeek(columnDate) === 0;
+                            const dayAppointments = appointments.filter(
                                 (appointment) =>
-                                    getSalonDateKey(appointment.startTime, timezone) ===
-                                    column.dateKey
+                                    getSalonDateKey(
+                                        appointment.startsAt,
+                                        timezone
+                                    ) === columnDate
                             );
-
-                            if (column.staff) {
-                                return (
-                                    <div
-                                        key={column.key}
-                                        className="flex items-center gap-2 border-l px-3 py-2.5"
-                                    >
-                                        <StaffAvatar staff={column.staff} size="sm" />
-                                        <div className="min-w-0">
-                                            <p className="truncate text-xs font-semibold">
-                                                {column.staff.name}
-                                            </p>
-                                            <p className="truncate text-[10px] text-muted-foreground">
-                                                {column.staff.role}
-                                            </p>
-                                        </div>
-                                        <span className="ml-auto rounded-full bg-background px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground ring-1 ring-border">
-                                            {dayAppointments.length}
-                                        </span>
-                                    </div>
-                                );
-                            }
 
                             return (
                                 <div
-                                    key={column.key}
+                                    key={columnDate}
                                     className={cn(
                                         'flex flex-col items-center gap-0.5 border-l px-2 py-2 text-center',
-                                        isToday && 'bg-rose-50/70 dark:bg-rose-500/5'
+                                        isToday &&
+                                            'bg-rose-50/70 dark:bg-rose-500/5'
                                     )}
                                 >
                                     <span className="text-[10px] font-medium uppercase text-muted-foreground">
                                         {formatDateKey(
-                                            column.dateKey,
+                                            columnDate,
                                             timezone,
                                             'EEE'
                                         ).replace('.', '')}
@@ -246,15 +152,20 @@ export function AgendaCalendar({
                                     <span
                                         className={cn(
                                             'inline-flex h-7 min-w-7 items-center justify-center rounded-full px-1 text-sm font-semibold',
-                                            isToday && 'bg-rose-500 text-white'
+                                            isToday &&
+                                                'bg-rose-500 text-white'
                                         )}
                                     >
-                                        {formatDateKey(column.dateKey, timezone, 'd')}
+                                        {formatDateKey(
+                                            columnDate,
+                                            timezone,
+                                            'd'
+                                        )}
                                     </span>
                                     <span className="text-[10px] text-muted-foreground">
-                                        {isOpen
-                                            ? `${dayAppointments.length} citas`
-                                            : 'Cerrado'}
+                                        {isClosed
+                                            ? 'Cerrado'
+                                            : `${dayAppointments.length} citas`}
                                     </span>
                                 </div>
                             );
@@ -271,7 +182,8 @@ export function AgendaCalendar({
                         >
                             {Array.from({
                                 length:
-                                    (CALENDAR_END_MINUTES - CALENDAR_START_MINUTES) /
+                                    (CALENDAR_END_MINUTES -
+                                        CALENDAR_START_MINUTES) /
                                     60,
                             }).map((_, index) => {
                                 const minutes =
@@ -293,26 +205,13 @@ export function AgendaCalendar({
                             })}
                         </div>
 
-                        {columns.map((column) => {
-                            const columnDate = column.dateKey;
-                            const columnAppointments = visibleAppointments.filter(
+                        {columns.map((columnDate) => {
+                            const columnAppointments = appointments.filter(
                                 (appointment) =>
                                     getSalonDateKey(
-                                        appointment.startTime,
+                                        appointment.startsAt,
                                         timezone
-                                    ) === columnDate &&
-                                    (!column.staff ||
-                                        appointment.staffId === column.staff.id)
-                            );
-                            const columnBlocks = visibleBlocks.filter(
-                                (block) =>
-                                    getSalonDateKey(
-                                        block.startTime,
-                                        timezone
-                                    ) === columnDate &&
-                                    (!column.staff ||
-                                        block.staffId === 'ALL' ||
-                                        block.staffId === column.staff.id)
+                                    ) === columnDate
                             );
                             const isToday = columnDate === todayKey;
                             const showCurrentTime =
@@ -323,10 +222,11 @@ export function AgendaCalendar({
 
                             return (
                                 <div
-                                    key={column.key}
+                                    key={columnDate}
                                     className={cn(
                                         'relative border-l',
-                                        isToday && 'bg-rose-50/20 dark:bg-rose-500/[0.02]'
+                                        isToday &&
+                                            'bg-rose-50/20 dark:bg-rose-500/[0.02]'
                                     )}
                                     style={{ height: CALENDAR_HEIGHT }}
                                 >
@@ -339,15 +239,16 @@ export function AgendaCalendar({
                                         const minutes =
                                             CALENDAR_START_MINUTES +
                                             index * SLOT_MINUTES;
-                                        const slotKey = `${column.key}-${minutes}`;
-                                        const isDragOver = dragOverKey === slotKey;
+                                        const slotKey = `${columnDate}-${minutes}`;
+                                        const isDragOver =
+                                            dragOverKey === slotKey;
 
                                         return (
                                             <div
                                                 key={slotKey}
                                                 role="button"
                                                 tabIndex={-1}
-                                                aria-label={`Crear cita el ${columnDate} a las ${minutesToTimeLabel(
+                                                aria-label={`Crear reserva el ${columnDate} a las ${minutesToTimeLabel(
                                                     minutes
                                                 )}`}
                                                 className={cn(
@@ -363,110 +264,59 @@ export function AgendaCalendar({
                                                 onClick={() =>
                                                     onSlotClick(
                                                         columnDate,
-                                                        minutesToTimeLabel(minutes),
-                                                        column.staff?.id
+                                                        minutesToTimeLabel(
+                                                            minutes
+                                                        )
                                                     )
                                                 }
                                                 onDragOver={(event) => {
                                                     event.preventDefault();
-                                                    event.dataTransfer.dropEffect = 'move';
-                                                    if (dragOverKey !== slotKey) {
+                                                    event.dataTransfer.dropEffect =
+                                                        'move';
+                                                    if (
+                                                        dragOverKey !== slotKey
+                                                    ) {
                                                         setDragOverKey(slotKey);
                                                     }
                                                 }}
                                                 onDragLeave={() =>
                                                     setDragOverKey((current) =>
-                                                        current === slotKey ? null : current
+                                                        current === slotKey
+                                                            ? null
+                                                            : current
                                                     )
                                                 }
                                                 onDrop={(event) =>
-                                                    handleDrop(event, column, minutes)
+                                                    handleDrop(
+                                                        event,
+                                                        columnDate,
+                                                        minutes
+                                                    )
                                                 }
                                             />
                                         );
                                     })}
 
-                                    {columnBlocks.map((block) => {
-                                        const geometry = getGeometry(
-                                            block.startTime,
-                                            block.endTime,
-                                            timezone
-                                        );
-                                        const blockStaff = staff.find(
-                                            (member) => member.id === block.staffId
-                                        );
-
-                                        return (
-                                            <div
-                                                key={block.id}
-                                                className="absolute inset-x-1 z-[5] overflow-hidden rounded-md border border-dashed border-zinc-300 px-1.5 py-0.5 dark:border-zinc-600"
-                                                style={{
-                                                    top: geometry.top,
-                                                    height: geometry.height,
-                                                    backgroundImage:
-                                                        'repeating-linear-gradient(45deg, rgba(0,0,0,0.035), rgba(0,0,0,0.035) 6px, transparent 6px, transparent 12px)',
-                                                }}
-                                                title={`${block.reason}${
-                                                    blockStaff
-                                                        ? ` · ${blockStaff.name}`
-                                                        : ' · Todo el salón'
-                                                }`}
-                                            >
-                                                <div className="flex items-start justify-between gap-1">
-                                                    <span className="truncate text-[10px] font-medium text-zinc-500">
-                                                        {block.reason}
-                                                    </span>
-                                                    <button
-                                                        type="button"
-                                                        className="shrink-0 rounded p-0.5 text-zinc-400 hover:bg-white hover:text-zinc-700"
-                                                        onClick={async (event) => {
-                                                            event.stopPropagation();
-                                                            if (
-                                                                window.confirm(
-                                                                    `¿Quitar el bloqueo "${block.reason}"?`
-                                                                )
-                                                            ) {
-                                                                await onDeleteBlock(block.id);
-                                                            }
-                                                        }}
-                                                    >
-                                                        <X className="h-3 w-3" />
-                                                        <span className="sr-only">
-                                                            Quitar bloqueo
-                                                        </span>
-                                                    </button>
-                                                </div>
-                                                {geometry.height > 40 && (
-                                                    <p className="mt-0.5 flex items-center gap-1 text-[9px] text-zinc-400">
-                                                        <Ban className="h-2.5 w-2.5" />
-                                                        Bloqueado
-                                                    </p>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
-
                                     {columnAppointments.map((appointment) => {
                                         const geometry = getGeometry(
-                                            appointment.startTime,
-                                            appointment.endTime,
+                                            appointment.startsAt,
+                                            appointment.endsAt,
                                             timezone
                                         );
-                                        const member = staff.find(
-                                            (item) => item.id === appointment.staffId
-                                        );
-                                        const color = member?.color ?? '#52525b';
                                         const isCancelled =
-                                            appointment.status === 'CANCELLED';
+                                            appointment.status === 'cancelled';
                                         const isNoShow =
-                                            appointment.status === 'NO_SHOW';
+                                            appointment.status === 'no_show';
+                                        const isActive =
+                                            appointment.status === 'confirmed';
 
                                         return (
                                             <button
                                                 key={appointment.id}
                                                 type="button"
-                                                draggable={!isCancelled}
+                                                draggable={isActive}
                                                 onDragStart={(event) => {
+                                                    if (!isActive) return;
                                                     event.dataTransfer.setData(
                                                         'text/x-appointment-id',
                                                         appointment.id
@@ -475,36 +325,43 @@ export function AgendaCalendar({
                                                         'text/plain',
                                                         appointment.id
                                                     );
-                                                    event.dataTransfer.effectAllowed = 'move';
-                                                    setDraggingId(appointment.id);
+                                                    event.dataTransfer.effectAllowed =
+                                                        'move';
+                                                    setDraggingId(
+                                                        appointment.id
+                                                    );
                                                 }}
                                                 onDragEnd={() => {
                                                     setDraggingId(null);
                                                     setDragOverKey(null);
                                                 }}
                                                 onClick={() =>
-                                                    onSelectAppointment(appointment)
+                                                    onSelectAppointment(
+                                                        appointment
+                                                    )
                                                 }
-                                                title={`${appointment.clientName} · ${
-                                                    appointment.serviceName
-                                                } · ${formatSalonDateTime(
-                                                    appointment.startTime,
+                                                title={`${appointment.firstName} ${
+                                                    appointment.lastName
+                                                } · ${shortService(
+                                                    appointment.serviceId
+                                                )} · ${formatSalonDateTime(
+                                                    appointment.startsAt,
                                                     timezone,
-                                                    'h:mm a'
+                                                    'HH:mm'
                                                 )}`}
                                                 className={cn(
-                                                    'absolute inset-x-1 z-10 overflow-hidden rounded-md border border-l-[3px] px-1.5 py-1 text-left shadow-sm transition-shadow hover:shadow-md',
-                                                    draggingId === appointment.id &&
+                                                    'absolute inset-x-1 z-10 overflow-hidden rounded-md border border-l-[3px] border-l-zinc-500 bg-background px-1.5 py-1 text-left shadow-sm transition-shadow hover:shadow-md',
+                                                    draggingId ===
+                                                        appointment.id &&
                                                         'opacity-50',
                                                     isCancelled &&
                                                         'opacity-50 grayscale',
-                                                    isNoShow && 'border-dashed'
+                                                    isNoShow &&
+                                                        'border-dashed'
                                                 )}
                                                 style={{
                                                     top: geometry.top,
                                                     height: geometry.height,
-                                                    borderLeftColor: color,
-                                                    backgroundColor: `${color}14`,
                                                 }}
                                             >
                                                 <div className="flex items-center gap-1">
@@ -512,7 +369,8 @@ export function AgendaCalendar({
                                                         className={cn(
                                                             'h-1.5 w-1.5 shrink-0 rounded-full',
                                                             APPOINTMENT_STATUS_META[
-                                                                appointment.status
+                                                                appointment
+                                                                    .status
                                                             ].dot
                                                         )}
                                                     />
@@ -523,24 +381,26 @@ export function AgendaCalendar({
                                                                 'line-through'
                                                         )}
                                                     >
-                                                        {appointment.clientName}
+                                                        {
+                                                            appointment.firstName
+                                                        }{' '}
+                                                        {
+                                                            appointment.lastName
+                                                        }
                                                     </p>
                                                     <span className="ml-auto text-[9px] font-medium text-muted-foreground">
                                                         {formatSalonDateTime(
-                                                            appointment.startTime,
+                                                            appointment.startsAt,
                                                             timezone,
                                                             'HH:mm'
                                                         )}
                                                     </span>
                                                 </div>
-                                                {geometry.height > 38 && (
+                                                {geometry.height > 42 && (
                                                     <p className="truncate text-[10px] leading-tight text-muted-foreground">
-                                                        {appointment.serviceName}
-                                                    </p>
-                                                )}
-                                                {geometry.height > 60 && !column.staff && (
-                                                    <p className="truncate text-[9px] leading-tight text-muted-foreground/80">
-                                                        {appointment.staffName}
+                                                        {shortService(
+                                                            appointment.serviceId
+                                                        )}
                                                     </p>
                                                 )}
                                             </button>

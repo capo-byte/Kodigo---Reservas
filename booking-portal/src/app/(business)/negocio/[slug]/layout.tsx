@@ -1,14 +1,13 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { BusinessGate } from '@/components/business/BusinessGate';
 import { BusinessProvider } from '@/components/business/BusinessProvider';
 import { BusinessShell } from '@/components/business/BusinessShell';
-import { MOCK_SALON } from '@/services/mocks/salon.mock';
-import type { SalonProfile } from '@/types/booking.contracts';
+import type { BusinessProfile } from '@/types/booking.contracts';
 
 /**
- * El panel consulta los datos del salón a partir del parámetro dinámico.
- * Permitimos que la ruta bloquee durante la navegación en lugar de intentar
- * prerenderizar una cáscara sin datos.
+ * El panel depende de la sesión del navegador y de la API administrativa, por
+ * lo que la ruta se renderiza en cada solicitud en lugar de prerenderizarse.
  */
 export const instant = false;
 
@@ -17,31 +16,34 @@ interface BusinessLayoutProps {
     params: Promise<{ slug: string }>;
 }
 
-/**
- * Datos mínimos para renderizar el shell antes de que React Query cargue el
- * snapshot completo en el cliente. Cuando se conecte la API real, este helper
- * debe reemplazarse por `bookingService.getSalonProfile(slug)`.
- */
-function getInitialSalon(slug: string): SalonProfile {
-    return { ...MOCK_SALON, slug };
-}
-
 export const metadata: Metadata = {
     title: 'Panel de negocio',
     description:
-        'Administra la agenda, los servicios, el personal y los clientes del salón.',
+        'Consulta la agenda, las citas, los pagos y las tarifas del negocio.',
 };
+
+function getProfile(slug: string): BusinessProfile {
+    return {
+        slug,
+        name: process.env.BUSINESS_NAME?.trim() || slug,
+        // La API opera en UTC−6 y usa esta zona para interpretar las fechas.
+        timezone: 'America/El_Salvador',
+        currency: process.env.BUSINESS_CURRENCY?.trim() || 'USD',
+    };
+}
 
 export default async function BusinessLayout({
     children,
     params,
 }: BusinessLayoutProps) {
     const { slug } = await params;
-    const salon = getInitialSalon(slug);
+    const profile = getProfile(slug);
 
     return (
-        <BusinessProvider slug={slug}>
-            <BusinessShell salon={salon}>{children}</BusinessShell>
+        <BusinessProvider profile={profile}>
+            <BusinessGate profile={profile}>
+                <BusinessShell profile={profile}>{children}</BusinessShell>
+            </BusinessGate>
         </BusinessProvider>
     );
 }

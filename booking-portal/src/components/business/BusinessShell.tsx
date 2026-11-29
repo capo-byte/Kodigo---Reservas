@@ -7,12 +7,10 @@ import {
     CalendarDays,
     ExternalLink,
     LayoutDashboard,
-    Loader2,
+    LogOut,
     Menu,
+    ReceiptText,
     Scissors,
-    Settings,
-    UserRound,
-    Users,
     X,
     type LucideIcon,
 } from 'lucide-react';
@@ -25,7 +23,7 @@ import {
 import { useBusiness } from '@/components/business/BusinessProvider';
 import { getInitials } from '@/components/business/shared';
 import { cn } from '@/lib/utils';
-import { SalonProfile } from '@/types/booking.contracts';
+import { BusinessProfile } from '@/types/booking.contracts';
 
 interface NavItem {
     label: string;
@@ -35,24 +33,21 @@ interface NavItem {
 }
 
 interface BusinessShellProps {
-    salon: SalonProfile;
+    profile: BusinessProfile;
     children: ReactNode;
 }
 
-export function BusinessShell({ salon: initialSalon, children }: BusinessShellProps) {
+export function BusinessShell({ profile, children }: BusinessShellProps) {
     const pathname = usePathname();
-    const { data, isFetching } = useBusiness();
-    const salon = data?.salon ?? initialSalon;
+    const { connection, disconnect } = useBusiness();
     const [mobileOpen, setMobileOpen] = useState(false);
 
-    const base = `/negocio/${salon.slug}`;
+    const base = `/negocio/${profile.slug}`;
     const navItems: NavItem[] = [
         { label: 'Resumen', href: base, icon: LayoutDashboard, exact: true },
         { label: 'Agenda', href: `${base}/agenda`, icon: CalendarDays },
-        { label: 'Servicios', href: `${base}/servicios`, icon: Scissors },
-        { label: 'Personal', href: `${base}/personal`, icon: Users },
-        { label: 'Clientes', href: `${base}/clientes`, icon: UserRound },
-        { label: 'Configuración', href: `${base}/configuracion`, icon: Settings },
+        { label: 'Pagos', href: `${base}/pagos`, icon: ReceiptText },
+        { label: 'Tarifas', href: `${base}/servicios`, icon: Scissors },
     ];
 
     const activeItem = [...navItems]
@@ -65,17 +60,19 @@ export function BusinessShell({ salon: initialSalon, children }: BusinessShellPr
         weekday: 'long',
         day: 'numeric',
         month: 'long',
-        timeZone: salon.timezone,
+        timeZone: profile.timezone,
     }).format(new Date());
 
     const sidebar = (
         <div className="flex h-full flex-col bg-zinc-950 text-zinc-100">
             <div className="flex items-center gap-3 px-5 pb-5 pt-6">
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-orange-400 text-sm font-bold text-white shadow-lg shadow-rose-500/20">
-                    {getInitials(salon.name)}
+                    {getInitials(profile.name)}
                 </span>
                 <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold">{salon.name}</p>
+                    <p className="truncate text-sm font-semibold">
+                        {profile.name}
+                    </p>
                     <p className="text-[11px] text-zinc-400">Panel de negocio</p>
                 </div>
             </div>
@@ -120,7 +117,7 @@ export function BusinessShell({ salon: initialSalon, children }: BusinessShellPr
 
             <div className="space-y-3 border-t border-white/10 px-4 py-4">
                 <Link
-                    href={`/${salon.slug}`}
+                    href={`/${connection.publicSlug}`}
                     target="_blank"
                     className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2.5 text-xs font-medium text-zinc-300 transition-colors hover:bg-white/10 hover:text-white"
                 >
@@ -128,14 +125,28 @@ export function BusinessShell({ salon: initialSalon, children }: BusinessShellPr
                     <ExternalLink className="h-3.5 w-3.5" />
                 </Link>
 
-                <div className="flex items-center gap-3 px-1">
-                    <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-zinc-800 text-xs font-semibold text-zinc-200">
-                        CM
-                    </span>
-                    <div className="min-w-0">
-                        <p className="truncate text-xs font-medium">Carlos Mendoza</p>
-                        <p className="text-[11px] text-zinc-500">Administrador</p>
+                <div className="space-y-2 rounded-lg bg-white/5 px-3 py-2.5">
+                    <div className="flex items-center gap-2">
+                        <span className="inline-flex h-2 w-2 rounded-full bg-emerald-400" />
+                        <p className="text-[11px] font-medium text-zinc-200">
+                            API conectada
+                        </p>
                     </div>
+                    <p
+                        className="truncate font-mono text-[10px] text-zinc-500"
+                        title={connection.businessId}
+                    >
+                        Negocio {connection.businessId.slice(0, 8)} · Sucursal{' '}
+                        {connection.branchId.slice(0, 8)}
+                    </p>
+                    <button
+                        type="button"
+                        onClick={disconnect}
+                        className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400 transition-colors hover:text-white"
+                    >
+                        <LogOut className="h-3 w-3" />
+                        Desconectar
+                    </button>
                 </div>
             </div>
         </div>
@@ -153,7 +164,9 @@ export function BusinessShell({ salon: initialSalon, children }: BusinessShellPr
                     className="w-72 border-0 bg-zinc-950 p-0 text-zinc-100"
                     showCloseButton={false}
                 >
-                    <SheetTitle className="sr-only">Navegación del negocio</SheetTitle>
+                    <SheetTitle className="sr-only">
+                        Navegación del negocio
+                    </SheetTitle>
                     <div className="absolute right-3 top-3 z-10">
                         <Button
                             type="button"
@@ -190,26 +203,23 @@ export function BusinessShell({ salon: initialSalon, children }: BusinessShellPr
                                     <h2 className="truncate text-sm font-semibold">
                                         {activeItem?.label ?? 'Panel de negocio'}
                                     </h2>
-                                    {isFetching && (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
-                                    )}
                                 </div>
                                 <p className="truncate text-[11px] first-letter:uppercase text-muted-foreground">
-                                    {todayLabel} · {salon.timezone.replace('_', ' ')}
+                                    {todayLabel} · {profile.timezone.replace('_', ' ')}
                                 </p>
                             </div>
                         </div>
 
                         <div className="flex items-center gap-2">
                             <Link
-                                href={`/negocio/${salon.slug}/agenda`}
+                                href={`${base}/agenda`}
                                 className="hidden items-center gap-1.5 rounded-lg border bg-background px-3 py-1.5 text-xs font-medium transition-colors hover:bg-muted sm:inline-flex"
                             >
                                 <CalendarDays className="h-3.5 w-3.5" />
                                 Abrir agenda
                             </Link>
                             <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900 text-[11px] font-semibold text-white">
-                                {getInitials(salon.name)}
+                                {getInitials(profile.name)}
                             </span>
                         </div>
                     </div>

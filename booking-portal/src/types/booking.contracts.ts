@@ -144,96 +144,123 @@ export interface CancelBookingResponse {
 }
 
 /* -------------------------------------------------------------------------- */
-/*                     Contratos del panel de negocio (admin)                  */
+/*          Contratos del panel de negocio (API administrativa real)          */
 /* -------------------------------------------------------------------------- */
 
-export type AppointmentStatus =
-    | 'CONFIRMED'
-    | 'PENDING_PAYMENT'
-    | 'COMPLETED'
-    | 'NO_SHOW'
-    | 'CANCELLED';
+/** Estados persistidos por la API en `appointments.status`. */
+export type BusinessAppointmentStatus =
+    | 'pending'
+    | 'confirmed'
+    | 'completed'
+    | 'cancelled'
+    | 'expired'
+    | 'no_show';
 
-export type AppointmentSource = 'ONLINE' | 'MANUAL';
-
-export interface BusinessClient {
+/** Cita tal como la devuelve `GET /admin/.../agenda`. */
+export interface BusinessAppointment {
     id: string;
+    firstName: string;
+    lastName: string;
+    serviceId: string;
+    startsAt: string; // ISO 8601 UTC
+    status: BusinessAppointmentStatus;
+}
+
+/** Cita con la duración operativa de 20 minutos aplicada para la agenda. */
+export interface BusinessAgendaAppointment extends BusinessAppointment {
+    endsAt: string; // ISO 8601 UTC
+}
+
+export type PaymentRecipient = 'branch' | 'platform';
+export type PaymentStatus = 'pending' | 'failed' | 'paid';
+export type PaymentMethod = 'external' | 'cash';
+export type PaymentReviewReason = 'pending' | 'failed' | 'late' | 'duplicate';
+
+/** Fila de `GET /admin/.../ingresos`. Los importes llegan en unidades menores. */
+export interface BusinessIncomeEntry {
+    recipient: PaymentRecipient;
+    grossMinor: number;
+    refundedMinor: number;
+}
+
+/** Fila de `GET /admin/.../pagos/revisiones`. */
+export interface BusinessPaymentReview {
+    id: string;
+    reason: PaymentReviewReason;
+    createdAt: string;
+    paymentId: string;
+    appointmentId: string;
+    reference: string;
+    amountMinor: number;
+}
+
+/** Cuerpo de `POST /admin/.../reservas/:id/pagos`. */
+export interface RecordPaymentPayload {
+    reference: string;
+    recipient: PaymentRecipient;
+    status: PaymentStatus;
+    amountMinor: number;
+    method: PaymentMethod;
+}
+
+export interface RecordPaymentResult {
+    id: string;
+    status: PaymentStatus;
+    requiresReview: boolean;
+}
+
+export type RefundStatus =
+    | 'authorized'
+    | 'pending'
+    | 'succeeded'
+    | 'failed'
+    | 'manual';
+
+export interface RefundResult {
+    id: string;
+    authorizedBy: string;
+    issuedBy: string | null;
+    status: RefundStatus;
+    stripeRefundId: string | null;
+}
+
+/** Horario ofrecido por `GET /negocios/:slug/sucursales/:branchId/disponibilidad`. */
+export interface BusinessAvailabilitySlot {
+    time: string; // HH:mm local
+    startsAt: string; // ISO 8601 UTC
+}
+
+/** Reserva creada por el flujo público de la API. */
+export interface CreateBusinessReservationPayload {
+    firstName: string;
+    lastName: string;
+    serviceId: string;
+    startsAt: string;
+    paymentMode?: PaymentMode;
+}
+
+export interface CreatedBusinessReservation {
+    id: string;
+    status: BusinessAppointmentStatus;
+    startsAt: string;
+    expiresAt: string | null;
+}
+
+/** Datos de presentación que no expone la API; provienen del entorno. */
+export interface BusinessProfile {
+    slug: string;
     name: string;
-    phone: string;
-    email?: string;
-    notes?: string;
-    createdAt: string;
+    timezone: string;
+    currency: string;
 }
 
-export interface Appointment {
-    id: string;
-    salonSlug: string;
-    clientId: string;
-    clientName: string;
-    clientPhone: string;
-    clientEmail?: string;
-    serviceId: string;
-    serviceName: string;
-    staffId: string;
-    staffName: string;
-    startTime: string; // ISO 8601 UTC
-    endTime: string; // ISO 8601 UTC
-    status: AppointmentStatus;
-    price: number;
-    source: AppointmentSource;
-    notes?: string;
-    createdAt: string;
-}
-
-export interface DaySchedule {
-    dayOfWeek: number; // 0 = domingo, 6 = sábado
-    isOpen: boolean;
-    openTime: string; // HH:mm en zona horaria del salón
-    closeTime: string; // HH:mm en zona horaria del salón
-}
-
-export interface BusinessHours {
-    days: DaySchedule[];
-    slotIntervalMinutes: number;
-}
-
-export interface CancellationPolicy {
-    freeCancellationHours: number;
-    lateCancellationFeePercent: number;
-    noShowFeePercent: number;
-    allowRescheduleHours: number;
-    notes?: string;
-}
-
-export interface TimeBlock {
-    id: string;
-    staffId: string | 'ALL';
-    startTime: string; // ISO 8601 UTC
-    endTime: string; // ISO 8601 UTC
-    reason: string;
-}
-
-export interface BusinessSnapshot {
-    salon: SalonProfile;
-    appointments: Appointment[];
-    clients: BusinessClient[];
-    businessHours: BusinessHours;
-    cancellationPolicy: CancellationPolicy;
-    timeBlocks: TimeBlock[];
-}
-
-export interface CreateManualAppointmentPayload {
-    clientId?: string;
-    clientName?: string;
-    clientPhone?: string;
-    clientEmail?: string;
-    serviceId: string;
-    staffId: string;
-    startTime: string; // ISO 8601 UTC
-    notes?: string;
-}
-
-export interface RescheduleAppointmentPayload {
-    startTime: string; // ISO 8601 UTC
-    staffId?: string;
+/**
+ * Credenciales de la sesión del panel. El token es el que la API valida con
+ * RBAC; se guarda solo en sessionStorage y nunca en el bundle.
+ */
+export interface BusinessConnection {
+    businessId: string;
+    branchId: string;
+    publicSlug: string;
+    token: string;
 }

@@ -4,179 +4,256 @@ import {
     createContext,
     useCallback,
     useContext,
+    useEffect,
     useMemo,
+    useState,
     type ReactNode,
 } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { businessService } from '@/services/business.service';
+import { useQueryClient } from '@tanstack/react-query';
+import { getTodayDateKey } from '@/lib/timezone';
+import { businessKeys, businessService } from '@/services/business.service';
 import {
-    Appointment,
-    AppointmentStatus,
-    BusinessClient,
-    BusinessHours,
-    BusinessSnapshot,
-    CancellationPolicy,
-    CreateManualAppointmentPayload,
-    RescheduleAppointmentPayload,
-    SalonProfile,
-    ServiceItem,
-    StaffMember,
-    TimeBlock,
+    BusinessAgendaAppointment,
+    BusinessConnection,
+    BusinessProfile,
+    CreateBusinessReservationPayload,
+    CreatedBusinessReservation,
+    RecordPaymentPayload,
+    RecordPaymentResult,
+    RefundResult,
 } from '@/types/booking.contracts';
 
+const SESSION_KEY = 'kodigo_business_connection';
+
+function readStoredConnection(): BusinessConnection | null {
+    try {
+        const raw = window.sessionStorage.getItem(SESSION_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<BusinessConnection>;
+        if (
+            typeof parsed.businessId !== 'string' ||
+            typeof parsed.branchId !== 'string' ||
+            typeof parsed.publicSlug !== 'string' ||
+            typeof parsed.token !== 'string'
+        ) {
+            return null;
+        }
+        return {
+            businessId: parsed.businessId,
+            branchId: parsed.branchId,
+            publicSlug: parsed.publicSlug,
+            token: parsed.token,
+        };
+    } catch {
+        return null;
+    }
+}
+
 interface BusinessActions {
-    createManualAppointment: (
-        payload: CreateManualAppointmentPayload
-    ) => Promise<Appointment>;
+    createReservation: (
+        payload: CreateBusinessReservationPayload
+    ) => Promise<CreatedBusinessReservation>;
     rescheduleAppointment: (
         appointmentId: string,
-        payload: RescheduleAppointmentPayload
-    ) => Promise<Appointment>;
-    updateAppointmentStatus: (
+        startsAt: string
+    ) => Promise<BusinessAgendaAppointment>;
+    completeAppointment: (appointmentId: string) => Promise<void>;
+    markNoShow: (appointmentId: string) => Promise<void>;
+    recordPayment: (
         appointmentId: string,
-        status: AppointmentStatus
-    ) => Promise<Appointment>;
-    deleteAppointment: (appointmentId: string) => Promise<void>;
-    createTimeBlock: (payload: {
-        staffId: string | 'ALL';
-        startTime: string;
-        endTime: string;
-        reason: string;
-    }) => Promise<TimeBlock>;
-    deleteTimeBlock: (blockId: string) => Promise<void>;
-    createService: (input: Omit<ServiceItem, 'id'>) => Promise<ServiceItem>;
-    updateService: (
+        payload: RecordPaymentPayload
+    ) => Promise<RecordPaymentResult>;
+    authorizeRefund: (paymentId: string) => Promise<RefundResult>;
+    issueRefund: (paymentId: string) => Promise<RefundResult>;
+    updateServicePrice: (
         serviceId: string,
-        input: Partial<Omit<ServiceItem, 'id'>>
-    ) => Promise<ServiceItem>;
-    deleteService: (serviceId: string) => Promise<void>;
-    createStaffMember: (input: Omit<StaffMember, 'id'>) => Promise<StaffMember>;
-    updateStaffMember: (
-        staffId: string,
-        input: Partial<Omit<StaffMember, 'id'>>
-    ) => Promise<StaffMember>;
-    deleteStaffMember: (staffId: string) => Promise<void>;
-    createClient: (
-        input: Omit<BusinessClient, 'id' | 'createdAt'>
-    ) => Promise<BusinessClient>;
-    updateClient: (
-        clientId: string,
-        input: Partial<Omit<BusinessClient, 'id' | 'createdAt'>>
-    ) => Promise<BusinessClient>;
-    deleteClient: (clientId: string) => Promise<void>;
-    updateBusinessHours: (hours: BusinessHours) => Promise<BusinessHours>;
-    updateCancellationPolicy: (
-        policy: CancellationPolicy
-    ) => Promise<CancellationPolicy>;
-    updateSalonProfile: (
-        input: Partial<
-            Pick<
-                SalonProfile,
-                | 'name'
-                | 'logoUrl'
-                | 'address'
-                | 'googleMapsUrl'
-                | 'currency'
-                | 'timezone'
-                | 'paymentPolicy'
-                | 'depositPercentage'
-            >
-        >
-    ) => Promise<SalonProfile>;
+        priceMinor: number
+    ) => Promise<{ id: string; priceMinor: number }>;
 }
 
-interface BusinessContextValue {
-    slug: string;
-    data: BusinessSnapshot | null;
-    isLoading: boolean;
-    isFetching: boolean;
-    isError: boolean;
-    refetch: () => Promise<unknown>;
+interface BusinessSessionContextValue {
+    profile: BusinessProfile;
+    connection: BusinessConnection | null;
+    ready: boolean;
+    connecting: boolean;
+    connectError: string | null;
+    connect: (connection: BusinessConnection) => Promise<void>;
+    disconnect: () => void;
     actions: BusinessActions;
+    refresh: () => Promise<void>;
 }
 
-const BusinessContext = createContext<BusinessContextValue | null>(null);
+const BusinessContext = createContext<BusinessSessionContextValue | null>(null);
 
 interface BusinessProviderProps {
-    slug: string;
+    profile: BusinessProfile;
     children: ReactNode;
 }
 
-export function BusinessProvider({ slug, children }: BusinessProviderProps) {
+export function BusinessProvider({ profile, children }: BusinessProviderProps) {
     const queryClient = useQueryClient();
-    const queryKey = useMemo(() => ['business', slug] as const, [slug]);
+    const [connection, setConnection] = useState<BusinessConnection | null>(null);
+    const [ready, setReady] = useState(false);
+    const [connecting, setConnecting] = useState(false);
+    const [connectError, setConnectError] = useState<string | null>(null);
 
-    const query = useQuery({
-        queryKey,
-        queryFn: () => businessService.getBusinessSnapshot(slug),
-    });
+    useEffect(() => {
+        // Se difiere el primer setState para no ejecutarlo durante el render.
+        const timer = window.setTimeout(() => {
+            setConnection(readStoredConnection());
+            setReady(true);
+        }, 0);
+        return () => window.clearTimeout(timer);
+    }, []);
+
+    const refresh = useCallback(async () => {
+        if (!connection) return;
+        await queryClient.invalidateQueries({
+            queryKey: businessKeys.root(connection),
+        });
+    }, [queryClient, connection]);
 
     const run = useCallback(
         async <T,>(operation: () => Promise<T>): Promise<T> => {
             const result = await operation();
-            await queryClient.invalidateQueries({ queryKey });
+            await refresh();
             return result;
         },
-        [queryClient, queryKey]
+        [refresh]
     );
+
+    const connect = useCallback(async (candidate: BusinessConnection) => {
+        setConnecting(true);
+        setConnectError(null);
+        try {
+            await businessService.testConnection(
+                candidate,
+                getTodayDateKey('America/El_Salvador')
+            );
+            window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(candidate));
+            setConnection(candidate);
+        } catch (error) {
+            setConnectError(
+                error instanceof Error
+                    ? error.message
+                    : 'No se pudo validar la conexión.'
+            );
+            throw error;
+        } finally {
+            setConnecting(false);
+        }
+    }, []);
+
+    const disconnect = useCallback(() => {
+        window.sessionStorage.removeItem(SESSION_KEY);
+        setConnection(null);
+        setConnectError(null);
+        void queryClient.removeQueries({ queryKey: ['business'] });
+    }, [queryClient]);
 
     const actions = useMemo<BusinessActions>(
         () => ({
-            createManualAppointment: (payload) =>
-                run(() => businessService.createManualAppointment(slug, payload)),
-            rescheduleAppointment: (appointmentId, payload) =>
-                run(() =>
-                    businessService.rescheduleAppointment(slug, appointmentId, payload)
-                ),
-            updateAppointmentStatus: (appointmentId, status) =>
-                run(() =>
-                    businessService.updateAppointmentStatus(slug, appointmentId, status)
-                ),
-            deleteAppointment: (appointmentId) =>
-                run(() => businessService.deleteAppointment(slug, appointmentId)),
-            createTimeBlock: (payload) =>
-                run(() => businessService.createTimeBlock(slug, payload)),
-            deleteTimeBlock: (blockId) =>
-                run(() => businessService.deleteTimeBlock(slug, blockId)),
-            createService: (input) =>
-                run(() => businessService.createService(slug, input)),
-            updateService: (serviceId, input) =>
-                run(() => businessService.updateService(slug, serviceId, input)),
-            deleteService: (serviceId) =>
-                run(() => businessService.deleteService(slug, serviceId)),
-            createStaffMember: (input) =>
-                run(() => businessService.createStaffMember(slug, input)),
-            updateStaffMember: (staffId, input) =>
-                run(() => businessService.updateStaffMember(slug, staffId, input)),
-            deleteStaffMember: (staffId) =>
-                run(() => businessService.deleteStaffMember(slug, staffId)),
-            createClient: (input) =>
-                run(() => businessService.createClient(slug, input)),
-            updateClient: (clientId, input) =>
-                run(() => businessService.updateClient(slug, clientId, input)),
-            deleteClient: (clientId) =>
-                run(() => businessService.deleteClient(slug, clientId)),
-            updateBusinessHours: (hours) =>
-                run(() => businessService.updateBusinessHours(slug, hours)),
-            updateCancellationPolicy: (policy) =>
-                run(() => businessService.updateCancellationPolicy(slug, policy)),
-            updateSalonProfile: (input) =>
-                run(() => businessService.updateSalonProfile(slug, input)),
+            createReservation: (payload) =>
+                run(() => {
+                    if (!connection) {
+                        throw new Error('Conecta la API antes de crear reservas.');
+                    }
+                    return businessService.createReservation({
+                        connection,
+                        payload,
+                    });
+                }),
+            rescheduleAppointment: (appointmentId, startsAt) =>
+                run(() => {
+                    if (!connection) {
+                        throw new Error('Conecta la API antes de reprogramar.');
+                    }
+                    return businessService.rescheduleAppointment(
+                        connection,
+                        appointmentId,
+                        startsAt
+                    );
+                }),
+            completeAppointment: (appointmentId) =>
+                run(() => {
+                    if (!connection) {
+                        throw new Error('Conecta la API antes de completar citas.');
+                    }
+                    return businessService.completeAppointment(
+                        connection,
+                        appointmentId
+                    );
+                }),
+            markNoShow: (appointmentId) =>
+                run(() => {
+                    if (!connection) {
+                        throw new Error('Conecta la API antes de registrar inasistencias.');
+                    }
+                    return businessService.markNoShow(connection, appointmentId);
+                }),
+            recordPayment: (appointmentId, payload) =>
+                run(() => {
+                    if (!connection) {
+                        throw new Error('Conecta la API antes de registrar pagos.');
+                    }
+                    return businessService.recordPayment(
+                        connection,
+                        appointmentId,
+                        payload
+                    );
+                }),
+            authorizeRefund: (paymentId) =>
+                run(() => {
+                    if (!connection) {
+                        throw new Error('Conecta la API antes de autorizar reembolsos.');
+                    }
+                    return businessService.authorizeRefund(connection, paymentId);
+                }),
+            issueRefund: (paymentId) =>
+                run(() => {
+                    if (!connection) {
+                        throw new Error('Conecta la API antes de emitir reembolsos.');
+                    }
+                    return businessService.issueRefund(connection, paymentId);
+                }),
+            updateServicePrice: (serviceId, priceMinor) =>
+                run(() => {
+                    if (!connection) {
+                        throw new Error('Conecta la API antes de actualizar tarifas.');
+                    }
+                    return businessService.updateServicePrice(
+                        connection,
+                        serviceId,
+                        priceMinor
+                    );
+                }),
         }),
-        [run, slug]
+        [run, connection]
     );
 
-    const value = useMemo<BusinessContextValue>(
+    const value = useMemo<BusinessSessionContextValue>(
         () => ({
-            slug,
-            data: query.data ?? null,
-            isLoading: query.isLoading,
-            isFetching: query.isFetching,
-            isError: query.isError,
-            refetch: query.refetch,
+            profile,
+            connection,
+            ready,
+            connecting,
+            connectError,
+            connect,
+            disconnect,
             actions,
+            refresh,
         }),
-        [slug, query.data, query.isLoading, query.isFetching, query.isError, query.refetch, actions]
+        [
+            profile,
+            connection,
+            ready,
+            connecting,
+            connectError,
+            connect,
+            disconnect,
+            actions,
+            refresh,
+        ]
     );
 
     return (
@@ -186,10 +263,24 @@ export function BusinessProvider({ slug, children }: BusinessProviderProps) {
     );
 }
 
-export function useBusiness(): BusinessContextValue {
+/** Estado de sesión, incluido el caso sin conexión. */
+export function useBusinessSession(): BusinessSessionContextValue {
     const context = useContext(BusinessContext);
     if (!context) {
-        throw new Error('useBusiness debe usarse dentro de BusinessProvider');
+        throw new Error('useBusinessSession debe usarse dentro de BusinessProvider');
     }
     return context;
+}
+
+/** Vista conectada: garantiza que la API esté configurada. */
+export function useBusiness(): BusinessSessionContextValue & {
+    connection: BusinessConnection;
+} {
+    const context = useBusinessSession();
+    if (!context.connection) {
+        throw new Error(
+            'El panel necesita una conexión válida con la API administrativa.'
+        );
+    }
+    return { ...context, connection: context.connection };
 }

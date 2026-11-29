@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
-import { AppointmentStatus, StaffMember } from '@/types/booking.contracts';
+import { BusinessAppointmentStatus } from '@/types/booking.contracts';
 
 /**
  * Hora actual del cliente, refrescada periódicamente. El valor inicial se
@@ -39,33 +39,38 @@ export function useNow(intervalMs = 60_000): number {
 }
 
 export const APPOINTMENT_STATUS_META: Record<
-    AppointmentStatus,
+    BusinessAppointmentStatus,
     { label: string; classes: string; dot: string }
 > = {
-    CONFIRMED: {
-        label: 'Confirmada',
-        classes: 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/20',
-        dot: 'bg-emerald-500',
-    },
-    PENDING_PAYMENT: {
+    pending: {
         label: 'Pago pendiente',
         classes: 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/20',
         dot: 'bg-amber-500',
     },
-    COMPLETED: {
+    confirmed: {
+        label: 'Confirmada',
+        classes: 'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/20',
+        dot: 'bg-emerald-500',
+    },
+    completed: {
         label: 'Atendida',
         classes: 'bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-500/20',
         dot: 'bg-sky-500',
     },
-    NO_SHOW: {
+    no_show: {
         label: 'No asistió',
         classes: 'bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-500/20',
         dot: 'bg-rose-500',
     },
-    CANCELLED: {
+    cancelled: {
         label: 'Cancelada',
         classes: 'bg-zinc-100 text-zinc-600 ring-zinc-200 dark:bg-zinc-500/10 dark:text-zinc-300 dark:ring-zinc-500/20',
         dot: 'bg-zinc-400',
+    },
+    expired: {
+        label: 'Expirada',
+        classes: 'bg-orange-50 text-orange-700 ring-orange-200 dark:bg-orange-500/10 dark:text-orange-300 dark:ring-orange-500/20',
+        dot: 'bg-orange-400',
     },
 };
 
@@ -73,7 +78,7 @@ export function StatusBadge({
     status,
     className,
 }: {
-    status: AppointmentStatus;
+    status: BusinessAppointmentStatus;
     className?: string;
 }) {
     const meta = APPOINTMENT_STATUS_META[status];
@@ -99,41 +104,6 @@ export function getInitials(name: string): string {
         .slice(0, 2)
         .map((part) => part.charAt(0).toUpperCase())
         .join('');
-}
-
-export function StaffAvatar({
-    staff,
-    size = 'md',
-    className,
-}: {
-    staff?: Pick<StaffMember, 'name' | 'color'> | null;
-    size?: 'xs' | 'sm' | 'md' | 'lg';
-    className?: string;
-}) {
-    const color = staff?.color ?? '#52525b';
-    const sizes = {
-        xs: 'h-6 w-6 text-[10px]',
-        sm: 'h-8 w-8 text-xs',
-        md: 'h-10 w-10 text-sm',
-        lg: 'h-12 w-12 text-base',
-    };
-
-    return (
-        <span
-            className={cn(
-                'inline-flex shrink-0 items-center justify-center rounded-full font-semibold ring-1 ring-inset ring-black/5',
-                sizes[size],
-                className
-            )}
-            style={{
-                backgroundColor: `${color}1f`,
-                color,
-            }}
-            aria-hidden="true"
-        >
-            {getInitials(staff?.name ?? '?')}
-        </span>
-    );
 }
 
 export function PageHeader({
