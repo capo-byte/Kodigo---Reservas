@@ -5,6 +5,8 @@ export const metadata: Metadata = {
     title: 'Agenda — Panel de negocio',
 };
 
+export const instant = false;
+
 export default function BusinessAgendaPage() {
     return <AgendaView />;
 }
