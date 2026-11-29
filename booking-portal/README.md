@@ -82,6 +82,43 @@ pnpm build
 Para probar el panel con datos reales, levanta la API (`pnpm dev:api` en la raíz) y el frontend
 (`pnpm dev` en `booking-portal`). El portal público y su flujo de reservas no se modificaron.
 
+### Pruebas del panel de negocio
+
+Hay dos suites específicas:
+
+1. **API administrativa** (`test/business-admin.test.ts`): agenda, autorización, aislamiento,
+   reprogramación, inasistencia, completar, pagos, revisiones, ingresos, reembolsos y tarifas.
+   Usa `pg` y `app.inject`, sin navegador.
+
+   ```bash
+   cd /home/alk/GitHub/Kodigo---Reservas
+
+   TEST_DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:5432/reservas_test' \
+   STRIPE_SECRET_KEY=sk_test_placeholder \
+   STRIPE_WEBHOOK_SECRET=whsec_placeholder \
+   npm test
+   ```
+
+   Crea una base de pruebas desechable y ejecuta todas las suites. Si
+   `TEST_DATABASE_URL` no está definida, las suites de integración se omiten.
+
+2. **E2E del dashboard** (`booking-portal/e2e-business/`): conecta el panel con un token real,
+   valida resumen, agenda, completar cita, crear reserva con disponibilidad, pagos y tarifas.
+
+   ```bash
+   cd /home/alk/GitHub/Kodigo---Reservas/booking-portal
+   pnpm exec playwright install chromium   # una sola vez
+   pnpm test:e2e:business
+   ```
+
+   La suite crea y siembra `reservas_business_e2e`, levanta la API en `4100` y Next.js en
+   `3101`, y usa `.next-e2e` para no chocar con un `next dev` abierto. Requiere PostgreSQL y
+   `psql`; por defecto usa `postgres/postgres` y permite sobreescribir la conexión con
+   `BUSINESS_TEST_DATABASE_URL`, `PGHOST`, `PGPORT`, `PGUSER` y `PGPASSWORD`.
+
+   El token y los UUID de prueba viven en `e2e-business/fixtures.ts` y `e2e-business/seed.sql`.
+   Son datos desechables, no credenciales de producción.
+
 ## Getting Started
 
 First, run the development server:
