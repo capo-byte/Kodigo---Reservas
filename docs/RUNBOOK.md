@@ -16,6 +16,8 @@ lsof -i :3001 || ss -ltnp | grep 3001 || true
 
 La imagen del API copia `db/migrations`; reconstruye la imagen cuando cambien las migraciones.
 
+Esta guía usa el API en el puerto 3000 y el portal en el 3001. Si tu `docker-compose.yml` conserva los puertos originales (API 4000 y portal 3000), ajusta localmente `api.ports` a `3000:3000` y `portal.ports` a `3001:3000`. Configura también `portal.build.args.NEXT_PUBLIC_API_URL` con `http://localhost:3000` y `portal.environment.API_URL` con `http://api:3000`. Conserva el resto de la configuración.
+
 ```bash
 docker compose build api
 docker compose up -d
