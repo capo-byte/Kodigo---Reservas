@@ -12,6 +12,7 @@
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "migrate": "node --env-file-if-exists=.env --import tsx src/migrate.ts",
+    "migrate:dist": "node --env-file-if-exists=.env dist/migrate.js",
     "lint": "eslint src test",
     "typecheck": "tsc -p tsconfig.check.json",
     "test": "node --env-file-if-exists=.env --import tsx --test test/*.test.ts"
