@@ -39,6 +39,29 @@ test('reservas, concurrencia, pagos y aislamiento con PostgreSQL', { skip: !conn
       [business, branch, sister, otherBusiness, otherBranch]);
     await pool.query("INSERT INTO services VALUES ($1,$2,$3,'Corte',1000),($1,$4,$3,'Corte',1000),($5,$6,$3,'Corte',1000)",
       [business, branch, service, sister, otherBusiness, otherBranch]);
+    await t.test('perfil público limita sucursales y servicios al negocio solicitado', async () => {
+      await pool.query("INSERT INTO services (business_id,branch_id,name,price_minor,active) VALUES ($1,$2,'Inactivo',500,false)", [business, branch]);
+      const profile = await app.inject('/negocios/mibarberia503');
+      assert.equal(profile.statusCode, 200);
+      assert.deepEqual(profile.json(), {
+        id: business, slug: 'mibarberia503', branches: [
+          { id: branch, name: 'Centro', services: [{ id: service, name: 'Corte', priceMinor: '1000' }] },
+          { id: sister, name: 'Norte', services: [{ id: service, name: 'Corte', priceMinor: '1000' }] },
+        ],
+      });
+      const other = await app.inject('/negocios/otro');
+      assert.deepEqual(other.json(), {
+        id: otherBusiness, slug: 'otro', branches: [
+          { id: otherBranch, name: 'Sur', services: [{ id: service, name: 'Corte', priceMinor: '1000' }] },
+        ],
+      });
+      assert.equal((await app.inject('/negocios/inexistente')).statusCode, 404);
+      const empty = randomUUID();
+      await pool.query("INSERT INTO businesses VALUES ($1,'sin-sucursales')", [empty]);
+      assert.deepEqual((await app.inject('/negocios/sin-sucursales')).json(), {
+        id: empty, slug: 'sin-sucursales', branches: [],
+      });
+    });
     await pool.query('INSERT INTO users (id) VALUES ($1),($2),($3)', [employee, admin, receptionist]);
     await pool.query('INSERT INTO users VALUES ($1,true)', [platform]);
     await pool.query('INSERT INTO memberships (business_id,user_id) VALUES ($1,$2),($1,$3),($1,$4),($5,$2)',

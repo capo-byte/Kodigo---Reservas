@@ -6,84 +6,58 @@ Plataforma de disponibilidad y reservas para barberías con varias sucursales:
 
 ---
 
-## Entorno local con Docker
+## Cómo levantar el proyecto (Local vs Docker)
 
-Ejecuta `docker compose up --build` desde la raíz. Compose inicia PostgreSQL,
-aplica las migraciones y arranca la API en `http://localhost:4000` y el portal
-de desarrollo en `http://localhost:3000`. La API expone `GET /health`. La base
-usa un volumen persistente; las credenciales predeterminadas son solo locales.
-Define `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `STRIPE_SECRET_KEY`
-y `STRIPE_WEBHOOK_SECRET` para sustituirlas. `NEXT_PUBLIC_API_URL` se incorpora
-al construir la imagen del portal; vuelve a construirla al cambiarlo.
+Ambas opciones usan la API en **http://localhost:3000** (`/health`) y el portal en **http://localhost:3001**. Ejecuta los comandos desde la raíz y usa solo una opción a la vez.
 
-Las migraciones crean el esquema, pero no cargan sucursales ni servicios: usa
-los [datos iniciales](docs/arquitectura.md#datos-iniciales) para probar la API.
-El portal de Compose usa Next.js en modo desarrollo. El build de producción se
-verifica por separado en CI.
+> **⚠️ Si vas a usar local, primero apaga Docker con `docker compose down` para que no choquen los puertos.**
+>
+> También puedes usar `npm run docker:down`. Antes de iniciar Docker, detén cualquier servidor local que use esos puertos. El portal local tiene el puerto 3001 fijado y fallará si está ocupado.
 
-Para la prueba de humo ejecuta `npm run test:e2e` en `booking-portal/` después
-de instalar Chromium con `npx playwright install chromium`. Para la prueba de
-carga, instala K6 y usa identificadores de prueba existentes:
+### Si usas Docker
+
+Necesitas Docker y Docker Compose. Opcionalmente copia `.env.example` a `.env` para configurar las claves de prueba de Stripe; Compose usa sus propias variables `POSTGRES_USER`, `POSTGRES_PASSWORD` y `POSTGRES_DB` para la base interna, no la `DATABASE_URL` local.
+
+```bash
+docker compose up -d --build
+```
+
+Si ya tenías contenedores del proyecto con los puertos anteriores, este comando los recrea con la nueva configuración. Compose espera a PostgreSQL y aplica las migraciones automáticamente antes de iniciar la API. Si necesitas volver a ejecutar las migraciones:
+
+```bash
+docker compose exec api node dist/migrate.js
+```
+
+La imagen de la API contiene el código compilado y las dependencias de producción, por lo que `docker compose exec api npm run migrate` no funciona: ese script necesita `src` y `tsx`. La base de Docker queda en un volumen persistente y no se expone al host. `docker compose down` detiene los contenedores sin borrar ese volumen. Cambios en `NEXT_PUBLIC_API_URL` requieren reconstruir el portal con `docker compose up -d --build`. Para peticiones desde el servidor del portal, Compose usa `http://api:3000` dentro de su red.
+
+### Si usas Local
+
+Necesitas Node.js 22 o posterior, npm, pnpm y una instancia local de PostgreSQL. La base de Docker no es accesible desde el host. Crea una base y un usuario local como se explica en [Preparar la base de datos local](#preparar-la-base-de-datos-local).
+
+```bash
+docker compose down
+cp .env.example .env
+cp booking-portal/.env.example booking-portal/.env.local
+npm ci
+(cd booking-portal && pnpm install)
+```
+
+Si ya tienes alguno de los archivos `.env`, consérvalo en lugar de sobrescribirlo. Edita `DATABASE_URL` en `.env` con las credenciales de tu PostgreSQL local y configura las claves de Stripe de prueba si vas a probar pagos. En `booking-portal/.env.local`, mantén `NEXT_PUBLIC_API_URL` y `API_URL` apuntando a `http://127.0.0.1:3000`.
+
+```bash
+npm run migrate
+npm run dev
+```
+
+Las migraciones preparan el esquema, pero no cargan sucursales ni servicios: usa los [datos iniciales](docs/arquitectura.md#datos-iniciales). Pulsa **Ctrl+C** para detener el entorno local.
+
+Para la prueba de humo ejecuta `npm run test:e2e` en `booking-portal/` después de instalar Chromium con `npx playwright install chromium`. Para la prueba de carga, instala K6 y usa identificadores de prueba existentes:
 
 ```bash
 k6 run -e BRANCH_ID=UUID_SUCURSAL -e SERVICE_ID=UUID_SERVICIO -e DATE=2026-12-01 load-test.js
 ```
 
-Opcionalmente configura `BASE_URL` y `BUSINESS_SLUG`. El escenario realiza
-consultas de disponibilidad, no crea reservas ni datos.
-
----
-
-## Estructura de Monorepo e Instalación Rápida
-
-El repositorio organiza ambos proyectos en un mismo monorepo:
-- **Raíz (`/`):** Backend Fastify + TypeScript y migraciones PostgreSQL.
-- **`booking-portal/`:** Frontend Next.js (App Router).
-
-### 1. Variables de entorno
-
-Cada proyecto tiene su propio archivo de entorno:
-
-- **Backend (`/.env` en la raíz):**
-  ```dotenv
-  DATABASE_URL=postgresql://reservas:CAMBIAR@127.0.0.1:5432/reservas
-  PORT=3000
-  HOST=127.0.0.1
-  STRIPE_SECRET_KEY=sk_test_...
-  STRIPE_WEBHOOK_SECRET=whsec_...
-  ```
-- **Frontend (`booking-portal/.env.local`):**
-  ```dotenv
-  NEXT_PUBLIC_API_URL=http://127.0.0.1:3000
-  NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_...
-  NEXT_PUBLIC_USE_MOCKS=false
-  ```
-
-### 2. Instalación de dependencias
-
-Instala las dependencias en la raíz y dentro de `booking-portal/`:
-
-```bash
-# En la raíz (backend + concurrently)
-npm install
-
-# En el frontend
-cd booking-portal && pnpm install
-```
-
-*(Si no usas `pnpm`, también puedes ejecutar `npm install` dentro de `booking-portal/`).*
-
-### 3. Levantar todo el entorno
-
-Desde la raíz del repositorio, ejecuta un solo comando:
-
-```bash
-npm run dev
-```
-
-Esto inicia en paralelo:
-- **Backend (`dev:api`):** `http://127.0.0.1:3000`
-- **Frontend (`dev:web`):** `http://localhost:3001`
+Opcionalmente configura `BASE_URL` y `BUSINESS_SLUG`. El escenario consulta disponibilidad sin crear reservas ni datos.
 
 ---
 
@@ -250,7 +224,7 @@ La respuesta contiene una lista `slots`. Si está vacía, la consulta fue válid
 
 | Mensaje o síntoma | Qué revisar |
 |---|---|
-| `EADDRINUSE: address already in use 127.0.0.1:3000` | El puerto de la API está ocupado. Si ya ejecutaste `npm run dev` o `npm start`, usa esa instancia o detenla con **Ctrl+C** en su terminal antes de iniciar otra. Si otro servicio necesita el puerto, configura `PORT=3001` en `.env` e inicia la API en `http://127.0.0.1:3001`. |
+| `EADDRINUSE: address already in use 127.0.0.1:3000` | El puerto de la API está ocupado. Si ya ejecutaste `npm run dev` o `npm start`, usa esa instancia o detenla con **Ctrl+C** en su terminal antes de iniciar otra. Si Docker está activo, ejecuta `docker compose down`; detén también cualquier otro proceso que use el puerto. |
 | La terminal indica que `psql` no existe | Instala las herramientas de consola de PostgreSQL. Si ya están instaladas, agrega su directorio de ejecutables a `PATH` y abre una terminal nueva. |
 | `connection refused` o `no response` | Arranca el servicio de PostgreSQL y verifica el puerto con `pg_isready`. |
 | `role "reservas" does not exist` | Revisa `\du reservas` desde la sesión del administrador y crea el rol antes de asignar su contraseña o crear la base. |
@@ -270,16 +244,16 @@ Portal web de reservas de citas para salones de belleza y barberías con arquite
 
 ### URLs de Acceso Rápido
 
-> **Nota:** Para usar las URLs con la IP local (`192.168.0.155`), asegúrate de tener levantado el servidor de Next.js (puerto `3000`) y, para la página externa, el servidor estático (puerto `8080`).
+> **Nota:** Para usar las URLs con la IP local (`192.168.0.155`), asegúrate de tener levantado el servidor de Next.js (puerto `3001`) y, para la página externa, el servidor estático (puerto `8080`).
 
 | Vista / Recurso | URL Localhost | URL Red Local (`192.168.0.155`) |
 | --- | --- | --- |
-| **Portal completo (directo)** | `http://localhost:3000/barberia-studio-sv` | `http://192.168.0.155:3000/barberia-studio-sv` |
-| **Widget aislado (`/embed/[slug]`)** | `http://localhost:3000/embed/barberia-studio-sv` | `http://192.168.0.155:3000/embed/barberia-studio-sv` |
+| **Portal completo (directo)** | `http://localhost:3001/barberia-studio-sv` | `http://192.168.0.155:3001/barberia-studio-sv` |
+| **Widget aislado (`/embed/[slug]`)** | `http://localhost:3001/embed/barberia-studio-sv` | `http://192.168.0.155:3001/embed/barberia-studio-sv` |
 | **Página externa con widget embebido** | `http://localhost:8080/reservas.html` | `http://192.168.0.155:8080/reservas.html` |
-| **Gestión / cancelación de cita (`/booking/[token]`)** | `http://localhost:3000/booking/tok_test_01` | `http://192.168.0.155:3000/booking/tok_test_01` |
-| **Historial de citas del navegador** | `http://localhost:3000/booking/history` | `http://192.168.0.155:3000/booking/history` |
-| **Script cargador del widget (`widget.js`)** | `http://localhost:3000/widget.js` | `http://192.168.0.155:3000/widget.js` |
+| **Gestión / cancelación de cita (`/booking/[token]`)** | `http://localhost:3001/booking/tok_test_01` | `http://192.168.0.155:3001/booking/tok_test_01` |
+| **Historial de citas del navegador** | `http://localhost:3001/booking/history` | `http://192.168.0.155:3001/booking/history` |
+| **Script cargador del widget (`widget.js`)** | `http://localhost:3001/widget.js` | `http://192.168.0.155:3001/widget.js` |
 
 ### Cómo Levantar el Frontend
 
@@ -290,10 +264,10 @@ Requisitos previos: **Node.js 20+** y **pnpm 11+** (`pnpm@11.9.0`).
 ```bash
 cd booking-portal
 pnpm install
-pnpm run dev
+pnpm run dev -p 3001
 ```
 
-El script `dev` ejecuta `next dev -H 0.0.0.0`, exponiendo la aplicación en todas las interfaces de red en el puerto `3000` (con `allowedDevOrigins: ["*"]` y cabeceras CORS configuradas en `booking-portal/next.config.ts`).
+El portal escucha en todas las interfaces en el puerto `3001`; `booking-portal/next.config.ts` configura los orígenes de desarrollo permitidos y las cabeceras CORS.
 
 #### 2. Sitio Externo de Prueba (`reservas.html`)
 
@@ -410,9 +384,9 @@ El script `public/widget.js` permite incrustar el flujo de reservas en cualquier
 <div
   data-booking-widget
   data-slug="barberia-studio-sv"
-  data-base-url="http://192.168.0.155:3000"
+  data-base-url="http://192.168.0.155:3001"
 ></div>
-<script src="http://192.168.0.155:3000/widget.js" async></script>
+<script src="http://192.168.0.155:3001/widget.js" async></script>
 ```
 
 #### Modo programático (JavaScript)
@@ -421,7 +395,7 @@ El script `public/widget.js` permite incrustar el flujo de reservas en cualquier
 window.initBookingWidget({
   container: '#mi-contenedor',
   slug: 'barberia-studio-sv',
-  baseUrl: 'http://192.168.0.155:3000',
+  baseUrl: 'http://192.168.0.155:3001',
 });
 ```
 
@@ -431,14 +405,14 @@ Eventos emitidos hacia la ventana padre:
 
 ### Variables de Entorno y Datos Mock
 
-Configuración actual en `booking-portal/.env.local`:
+Ejemplo opcional para usar mocks en `booking-portal/.env.local` (el archivo de ejemplo usa la API real):
 
 ```env
 # Cambiar a "false" cuando el backend esté desplegado
 NEXT_PUBLIC_USE_MOCKS=true
 
 # URL base del backend REST
-NEXT_PUBLIC_API_URL=http://localhost:4000/api/public
+NEXT_PUBLIC_API_URL=http://localhost:3000
 
 # Espacio reservado para integración con Stripe
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_placeholder
@@ -463,7 +437,7 @@ Definidos en `booking-portal/src/types/booking.contracts.ts` y consumidos por `b
 Ejecutar dentro de `booking-portal/`:
 
 ```bash
-pnpm run dev               # Servidor de desarrollo en 0.0.0.0:3000
+pnpm run dev -p 3001       # Servidor de desarrollo en 0.0.0.0:3001
 pnpm run build             # Compilación de producción
 pnpm run start             # Servidor de producción
 pnpm run lint              # Linter (ESLint)

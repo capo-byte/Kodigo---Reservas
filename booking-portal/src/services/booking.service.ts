@@ -5,14 +5,12 @@ import {
     CreateBookingPayload,
     CreateBookingResponse,
     PaymentIntentResponse,
-    SalonProfile,
 } from '@/types/booking.contracts';
 import {
     mockCancelBooking,
     mockConfirmBookingPayment,
     mockGetBookingByToken,
     mockGetBookingHistory,
-    mockGetSalonProfile,
 } from './mocks/salon.mock';
 
 const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS === 'true';
@@ -26,13 +24,6 @@ function generateIdempotencyKey(): string {
 
 export const bookingService = {
     usesMocks: USE_MOCKS,
-
-    async getSalonProfile(slug: string): Promise<SalonProfile> {
-        if (USE_MOCKS) {
-            return mockGetSalonProfile(slug);
-        }
-        return apiClient<SalonProfile>(`/salons/${slug}`);
-    },
 
     async getAvailableSlots(params: {
         slug: string;

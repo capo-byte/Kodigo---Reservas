@@ -7,8 +7,9 @@
   },
   "scripts": {
     "dev:api": "node --env-file-if-exists=.env --import tsx src/server.ts",
-    "dev:web": "cd booking-portal && pnpm dev",
+    "dev:web": "cd booking-portal && pnpm dev -p 3001",
     "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\"",
+    "docker:down": "docker compose down",
     "build": "tsc",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "migrate": "node --env-file-if-exists=.env --import tsx src/migrate.ts",

@@ -1,4 +1,4 @@
-export type PaymentPolicy = 'FREE' | 'DEPOSIT' | 'FULL_PREPAYMENT';
+export type PaymentPolicy = 'FREE' | 'DEPOSIT' | 'FULL_PREPAYMENT' | 'IN_PERSON';
 
 export interface StaffMember {
     id: string;

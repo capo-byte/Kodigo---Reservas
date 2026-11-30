@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
     SalonProfile,
+    ServiceItem,
     TimeSlot,
 } from '@/types/booking.contracts';
 import type { BookingViewResult } from '@/types/booking-view.contracts';
@@ -99,36 +100,34 @@ export function BookingWizard({ salon, embedded = false }: BookingWizardProps) {
     };
 
     const bookingMutation = useMutation({
-        mutationFn: async (validCustomer: CustomerFormData): Promise<BookingViewResult> => {
-            if (!primaryService || !selectedSlot) {
-                throw new Error('Faltan datos de la reserva');
-            }
+        mutationFn: async ({ validCustomer, service, slot }: {
+            validCustomer: CustomerFormData; service: ServiceItem; slot: TimeSlot;
+        }): Promise<BookingViewResult> => {
             const resolvedStaffId =
                 selectedStaffId === 'ANY'
-                    ? selectedSlot.availableStaffIds[0] ?? 'ANY'
+                    ? slot.availableStaffIds[0] ?? 'ANY'
                     : selectedStaffId;
 
             if (bookingService.usesMocks) {
                 const result = await mockCreateBooking({
                     salonSlug: salon.slug,
-                    serviceId: primaryService.id,
+                    serviceId: service.id,
                     additionalServiceIds: additionalServices.map((s) => s.id),
                     staffId: resolvedStaffId,
-                    startTime: selectedSlot.startTime,
+                    startTime: slot.startTime,
                     customer: validCustomer,
                 });
                 return { source: 'mock', ...result };
             }
             const [firstName, ...lastNameParts] = validCustomer.name.trim().split(/\s+/);
             const lastName = lastNameParts.join(' ');
-            if (!lastName) throw new Error('Ingresa tu nombre y apellido.');
             const result = await bookingService.createBooking({
                 slug: salon.slug,
                 branchId: salon.branch_id,
                 firstName,
                 lastName,
-                serviceId: primaryService.id,
-                startsAt: selectedSlot.startTime,
+                serviceId: service.id,
+                startsAt: slot.startTime,
                 paymentMode: 'in_person',
             });
             return { source: 'api', ...result };
@@ -162,7 +161,11 @@ export function BookingWizard({ salon, embedded = false }: BookingWizardProps) {
     });
 
     const handleSubmitBooking = async (validData: CustomerFormData) => {
-        await bookingMutation.mutateAsync(validData);
+        if (!primaryService || !selectedSlot) {
+            toast.error('Selecciona un servicio y un horario antes de confirmar.');
+            return;
+        }
+        bookingMutation.mutate({ validCustomer: validData, service: primaryService, slot: selectedSlot });
     };
 
     const handlePaymentComplete = async (paymentMethod: 'LOCAL' | 'CARD') => {

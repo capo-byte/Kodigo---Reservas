@@ -68,6 +68,37 @@ export function makeApp(pool: Pool, stripeClient?: Stripe, notifications?: Notif
     }
   });
 
+  app.get('/negocios/:slug', async request => {
+    const { slug } = input(z.object({ slug: z.string().min(1).max(100) }), request.params);
+    const { rows } = await pool.query<{
+      business_id: string; slug: string; branch_id: string | null; branch_name: string | null;
+      service_id: string | null; service_name: string | null; price_minor: string | null;
+    }>(
+      `SELECT b.id AS business_id, b.slug, br.id AS branch_id, br.name AS branch_name,
+              s.id AS service_id, s.name AS service_name, s.price_minor::text AS price_minor
+       FROM businesses b
+       LEFT JOIN branches br ON br.business_id = b.id
+       LEFT JOIN services s ON s.business_id = br.business_id AND s.branch_id = br.id AND s.active
+       WHERE b.slug = $1
+       ORDER BY br.name, br.id, s.name, s.id`, [slug],
+    );
+    if (!rows.length) throw new HttpError(404, 'Negocio no encontrado');
+
+    const branches = new Map<string, { id: string; name: string; services: { id: string; name: string; priceMinor: string }[] }>();
+    for (const row of rows) {
+      if (!row.branch_id || !row.branch_name) continue;
+      let branch = branches.get(row.branch_id);
+      if (!branch) {
+        branch = { id: row.branch_id, name: row.branch_name, services: [] };
+        branches.set(row.branch_id, branch);
+      }
+      if (row.service_id && row.service_name && row.price_minor !== null) {
+        branch.services.push({ id: row.service_id, name: row.service_name, priceMinor: row.price_minor });
+      }
+    }
+    return { id: rows[0].business_id, slug: rows[0].slug, branches: [...branches.values()] };
+  });
+
   const publicPath = '/negocios/:slug/sucursales/:branchId';
   async function publicScope(request: FastifyRequest): Promise<Scope> {
     const params = input(z.object({ slug: z.string().min(1).max(100), branchId: uuid }), request.params);

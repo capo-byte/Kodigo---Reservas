@@ -34,8 +34,9 @@ const customerSchema = z.object({
     name: z
         .string()
         .trim()
-        .min(2, 'Ingresa tu nombre o nombre y apellido')
-        .max(80, 'El nombre es demasiado largo'),
+        .min(1, 'Ingresa tu nombre y apellido')
+        .max(80, 'El nombre es demasiado largo')
+        .refine((name) => name.split(/\s+/).length >= 2, 'Ingresa tu nombre y apellido'),
     phone: z
         .string()
         .trim()
@@ -224,9 +225,11 @@ export function StepCustomerConfirm({
                         value={customer.name}
                         onChange={(e) => handleFieldChange('name', e.target.value)}
                         disabled={isSubmitting}
+                        aria-invalid={Boolean(errors.name)}
+                        aria-describedby={errors.name ? 'customer-name-error' : undefined}
                     />
                     {errors.name && (
-                        <p className="text-xs text-destructive">{errors.name}</p>
+                        <p id="customer-name-error" role="alert" className="text-xs text-destructive">{errors.name}</p>
                     )}
                 </div>
 
