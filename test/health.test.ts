@@ -15,6 +15,14 @@ test('health informa si PostgreSQL responde', async () => {
     const healthy = await app.inject('/health');
     assert.equal(healthy.statusCode, 200);
     assert.deepEqual(healthy.json(), { status: 'ok', db: 'connected' });
+    const preflight = await app.inject({ method: 'OPTIONS', url: '/admin/negocios/test/sucursales/test/servicios/test/precio', headers: {
+      origin: 'https://frontend.onrender.com', 'access-control-request-method': 'PATCH',
+      'access-control-request-headers': 'authorization,content-type',
+    } });
+    assert.equal(preflight.statusCode, 204);
+    assert.equal(preflight.headers['access-control-allow-origin'], 'https://frontend.onrender.com');
+    assert.match(String(preflight.headers['access-control-allow-methods']), /\bPATCH\b/);
+    assert.match(String(preflight.headers['access-control-allow-headers']), /authorization/);
     available = false;
     const unhealthy = await app.inject('/health');
     assert.equal(unhealthy.statusCode, 503);

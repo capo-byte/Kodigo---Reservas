@@ -6,6 +6,8 @@ import {
     CreateBookingResponse,
     PaymentIntentResponse,
 } from '@/types/booking.contracts';
+import type { BookingHistoryItem } from '@/types/booking-view.contracts';
+import { getSavedBookings } from './booking-history.service';
 import {
     mockCancelBooking,
     mockConfirmBookingPayment,
@@ -77,11 +79,11 @@ export const bookingService = {
         );
     },
 
-    async getBookingHistory(salonSlug?: string): Promise<BookingDetails[]> {
+    async getBookingHistory(salonSlug?: string): Promise<BookingHistoryItem[]> {
         if (USE_MOCKS) {
-            return mockGetBookingHistory(salonSlug);
+            return (await mockGetBookingHistory(salonSlug)).map((booking) => ({ source: 'mock', booking }));
         }
-        return [];
+        return getSavedBookings(salonSlug).map((booking) => ({ source: 'api', booking }));
     },
 
     async confirmMockPayment(

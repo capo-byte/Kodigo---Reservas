@@ -9,6 +9,7 @@ import {
 } from '@/types/booking.contracts';
 import type { BookingViewResult } from '@/types/booking-view.contracts';
 import { bookingService } from '@/services/booking.service';
+import { saveBooking } from '@/services/booking-history.service';
 import { mockCreateBooking } from '@/services/mocks/salon.mock';
 import { ApiError } from '@/lib/api-client';
 import { formatSlotTime } from '@/lib/timezone';
@@ -45,6 +46,7 @@ export function BookingWizard({ salon, embedded = false }: BookingWizardProps) {
     const [conflictError, setConflictError] = useState<string | null>(null);
     const [bookingResult, setBookingResult] = useState<BookingViewResult | null>(null);
     const [isConfirmed, setIsConfirmed] = useState(false);
+    const [historySaveError, setHistorySaveError] = useState(false);
 
     const selectedServices = useMemo(
         () => salon.services.filter((s) => selectedServiceIds.includes(s.id)),
@@ -132,9 +134,27 @@ export function BookingWizard({ salon, embedded = false }: BookingWizardProps) {
             });
             return { source: 'api', ...result };
         },
-        onSuccess: (data) => {
+        onSuccess: (data, { service }) => {
             setConflictError(null);
             setBookingResult(data);
+            if (data.source === 'api' && data.status === 'confirmed') {
+                try {
+                    saveBooking({
+                        id: data.id,
+                        businessId: salon.business_id,
+                        branchId: salon.branch_id,
+                        slug: salon.slug,
+                        businessName: salon.name,
+                        branchName: salon.address,
+                        serviceName: service.name,
+                        startsAt: data.starts_at,
+                        timeZone: salon.timezone,
+                    });
+                    setHistorySaveError(false);
+                } catch {
+                    setHistorySaveError(true);
+                }
+            }
             if ((data.source === 'mock' && data.status === 'CONFIRMED') ||
                 (data.source === 'api' && data.status === 'confirmed')) {
                 setIsConfirmed(true);
@@ -194,6 +214,7 @@ export function BookingWizard({ salon, embedded = false }: BookingWizardProps) {
         setCustomer(INITIAL_CUSTOMER);
         setBookingResult(null);
         setIsConfirmed(false);
+        setHistorySaveError(false);
         setConflictError(null);
     };
 
@@ -207,6 +228,7 @@ export function BookingWizard({ salon, embedded = false }: BookingWizardProps) {
                 slot={selectedSlot}
                 customerName={customer.name}
                 bookingResult={bookingResult}
+                historySaveError={historySaveError}
                 onBookAnother={handleBookAnother}
             />
         );

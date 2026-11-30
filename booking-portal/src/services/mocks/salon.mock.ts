@@ -235,7 +235,7 @@ export async function mockCreateBooking(
         salon: {
             id: MOCK_SALON.id,
             name: MOCK_SALON.name,
-            slug: MOCK_SALON.slug,
+            slug: payload.salonSlug,
             address: MOCK_SALON.address,
             timezone: MOCK_SALON.timezone,
             googleMapsUrl: MOCK_SALON.googleMapsUrl,

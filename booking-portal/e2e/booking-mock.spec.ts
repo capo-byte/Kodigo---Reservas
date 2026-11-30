@@ -28,5 +28,8 @@ test('el flujo simulado conserva la reserva y el pago en local', async ({ page }
   await page.getByRole('button', { name: 'Confirmar reserva (pago en local)' }).click();
   await expect(page.getByRole('heading', { name: '¡Cita confirmada!' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Ver o cancelar mi cita' })).toBeVisible();
+  await page.goto('/booking/history?salon=mibarberia503');
+  await expect(page.getByText('Corte Clásico / Fade · Carlos Mendoza')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Ver o cancelar cita' })).toBeVisible();
   expect(errors).toEqual([]);
 });

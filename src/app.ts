@@ -49,7 +49,7 @@ export function makeApp(pool: Pool, stripeClient?: Stripe, notifications?: Notif
     return stripe;
   }
   const app = Fastify({ logger: true, bodyLimit: 16_384 });
-  app.register(cors, { origin: true });
+  app.register(cors, { origin: true, methods: ['GET', 'HEAD', 'POST', 'PATCH'] });
   app.register(rawBody, { field: 'rawBody', global: false, encoding: false, runFirst: true });
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof HttpError) return reply.code(error.statusCode).send({ error: error.message });

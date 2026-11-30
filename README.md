@@ -2,7 +2,7 @@
 
 Plataforma de disponibilidad y reservas para barberías con varias sucursales:
 - **Backend:** API REST con Fastify, TypeScript y PostgreSQL.
-- **Frontend (`booking-portal/`):** Portal web de reservas multi-tenant con Next.js, flujo mobile-first de 3 pasos, autogestión sin cuenta mediante token y widget embebible con auto-redimensionamiento vía `postMessage`.
+- **Frontend (`booking-portal/`):** Portal Next.js de reservas, historial local de confirmaciones y widget embebible. La gestión pública por token y Stripe Elements no están integrados con la API real.
 
 ---
 
@@ -49,7 +49,7 @@ npm run migrate
 npm run dev
 ```
 
-Las migraciones preparan el esquema, pero no cargan sucursales ni servicios: usa los [datos iniciales](docs/arquitectura.md#datos-iniciales). Pulsa **Ctrl+C** para detener el entorno local.
+La migración `004_seed_mibarberia503.sql` crea el negocio de ejemplo, una sucursal y un servicio si faltan. Pulsa **Ctrl+C** para detener el entorno local.
 
 Para la prueba de humo ejecuta `npm run test:e2e` en `booking-portal/` después de instalar Chromium con `npx playwright install chromium`. Para la prueba de carga, instala K6 y usa identificadores de prueba existentes:
 
@@ -58,6 +58,37 @@ k6 run -e BRANCH_ID=UUID_SUCURSAL -e SERVICE_ID=UUID_SERVICIO -e DATE=2026-12-01
 ```
 
 Opcionalmente configura `BASE_URL` y `BUSINESS_SLUG`. El escenario consulta disponibilidad sin crear reservas ni datos.
+
+---
+
+## Despliegue en Render
+
+1. Crea PostgreSQL y el servicio backend en la misma región. Usa la URL **interna** de la base como `DATABASE_URL`; no configures `ssl: { rejectUnauthorized: false }`. Render admite conexiones internas sin TLS y exige TLS para conexiones externas. Consulta [conexiones PostgreSQL de Render](https://render.com/docs/postgresql-creating-connecting).
+2. Crea un **Web Service Node** desde la raíz del repositorio (Root Directory vacío): Build `npm install && npm run build`, Start `npm start`. Configura `NODE_VERSION=22`, `DATABASE_URL`, `STRIPE_SECRET_KEY` y `STRIPE_WEBHOOK_SECRET` en el entorno del servicio. El proceso escucha en `PORT` y por defecto usa `0.0.0.0` en producción; `HOST` puede configurarse explícitamente.
+3. Aplica las migraciones antes de servir tráfico: en un servicio de pago configura Pre-Deploy Command `npm run migrate:dist`. Si no tienes predeploy, usa Start `npm run migrate:dist && npm start`. La migración `004` agrega el negocio y servicio de ejemplo: revísalos antes de usar la base en producción. Consulta [deploys de Render](https://render.com/docs/deploys).
+4. Crea otro **Web Service Node** con Root Directory `booking-portal`, Build `npm install && npm run build` y Start `npm start`. Configura `NODE_VERSION=22`, `API_URL` y `NEXT_PUBLIC_API_URL` con la URL HTTPS pública del backend en Render. La segunda se incorpora al frontend durante el build; reconstruye si cambia. El navegador no puede usar `http://api:3000`, que solo existe en la red de Docker local.
+
+El backend refleja los orígenes en CORS; no sustituye la autenticación ni los permisos RBAC. Antes de producción, acuerda y restringe los orígenes permitidos. El frontend real todavía no incorpora Stripe Elements ni gestión pública de citas por token; el historial de confirmaciones queda en el navegador y no se sincroniza.
+
+## Webhooks de Stripe
+
+En el [Dashboard de Stripe](https://dashboard.stripe.com/webhooks), registra `https://<backend-render>/webhooks/stripe`, selecciona `payment_intent.succeeded` y configura el secreto de firma de ese destino como `STRIPE_WEBHOOK_SECRET` en Render. Usa claves y destinos del mismo modo (prueba o producción). [Guía oficial de Stripe](https://docs.stripe.com/webhooks).
+
+Para desarrollo instala Stripe CLI y ejecuta:
+
+```bash
+stripe login
+stripe listen --forward-to localhost:3000/webhooks/stripe
+```
+
+Copia el `whsec_...` mostrado por **ese listener** a `.env` como `STRIPE_WEBHOOK_SECRET` y recrea el API con `docker compose up -d --no-deps api`. El secreto del CLI difiere del secreto del destino en el Dashboard. La prueba HTTP automatizada usa una base aislada y un evento simulado; no realiza cobros:
+
+```bash
+TEST_DATABASE_URL='postgresql://usuario:clave@localhost:5432/base_de_pruebas' \
+  node --env-file-if-exists=.env --import tsx --test test/webhook-http.test.ts
+```
+
+La prueba envía el evento a un API temporal en un puerto libre, no al contenedor activo. Crea y elimina un esquema propio dentro de `TEST_DATABASE_URL`. Comprueba firma, ocupación, pago, reintentos concurrentes y pago tardío; no reemplaza una prueba de entrega desde Stripe. Si no hay `STRIPE_WEBHOOK_SECRET`, usa un secreto exclusivo de prueba.
 
 ---
 
@@ -142,7 +173,7 @@ psql -h 127.0.0.1 -p 5432 -U reservas -d reservas -W
 
 #### 4. Configurar la conexión y aplicar las migraciones
 
-En la **terminal del sistema**, abre la raíz del repositorio, donde está `package.json`. Comprueba que tienes Node.js 24 o posterior e instala las dependencias:
+En la **terminal del sistema**, abre la raíz del repositorio, donde está `package.json`. Comprueba que tienes Node.js 22 o posterior e instala las dependencias:
 
 ```text
 node --version
@@ -183,7 +214,7 @@ Deberías ver tablas como `businesses`, `branches`, `appointments` y `schema_mig
 SELECT name FROM public.schema_migrations ORDER BY name;
 ```
 
-Las migraciones dejan listo el esquema. Para probar la API con datos, ejecuta una vez el [SQL de datos iniciales](docs/arquitectura.md#datos-iniciales) en la base `reservas`. Guarda los identificadores que devuelve para consultar la disponibilidad.
+La migración `004_seed_mibarberia503.sql` crea datos de ejemplo si faltan. Consulta los identificadores en `businesses`, `branches` y `services` para probar la API.
 
 Si el indicador se queda en `postgres-#` o `reservas->`, hay una instrucción SQL pendiente. Pulsa **Ctrl+C** para descartarla. Los comandos de `psql` que empiezan por `\` se ejecutan con Enter y sin punto y coma. Si estás en la base `postgres`, puedes cambiar a `reservas` con `\c reservas` y volver a ejecutar `\conninfo` y `\dt public.*`.
 
@@ -238,208 +269,36 @@ Ejecuta `npm run lint`, `npm run typecheck` y `npm test` antes de solicitar revi
 
 ---
 
-## Frontend — Portal de Reservas Multi-tenant (`booking-portal/`)
+## Frontend — Portal de reservas (`booking-portal/`)
 
-Portal web de reservas de citas para salones de belleza y barberías con arquitectura multi-tenant, flujo mobile-first de 3 pasos, autogestión sin cuenta mediante token y widget embebible con auto-redimensionamiento vía `postMessage`.
+El portal usa Next.js, React, TypeScript, Tailwind CSS y shadcn/ui. Con la API real ofrece un servicio por cita, sin seleccionar especialistas. Cada cita ocupa 20 minutos y deja 10 minutos para preparación; el backend valida horarios, disponibilidad y ámbito de sucursal.
 
-### URLs de Acceso Rápido
+| Vista | URL local |
+| --- | --- |
+| Portal de cliente | `http://localhost:3001/mibarberia503` |
+| Widget | `http://localhost:3001/embed/mibarberia503` |
+| Panel de negocio | `http://localhost:3001/negocio/<UUID>/agenda` |
+| Historial del navegador | `http://localhost:3001/booking/history` |
 
-> **Nota:** Para usar las URLs con la IP local (`192.168.0.155`), asegúrate de tener levantado el servidor de Next.js (puerto `3001`) y, para la página externa, el servidor estático (puerto `8080`).
+El historial real muestra copias de confirmaciones guardadas en el navegador; no consulta el estado actual ni permite recuperar citas anteriores. Las rutas de gestión por token, la selección de personal, los servicios múltiples y el pago simulado pertenecen al modo mock. El backend real no emite `manageToken` ni acepta `staffId` o anticipos `DEPOSIT`.
 
-| Vista / Recurso | URL Localhost | URL Red Local (`192.168.0.155`) |
-| --- | --- | --- |
-| **Portal completo (directo)** | `http://localhost:3001/barberia-studio-sv` | `http://192.168.0.155:3001/barberia-studio-sv` |
-| **Widget aislado (`/embed/[slug]`)** | `http://localhost:3001/embed/barberia-studio-sv` | `http://192.168.0.155:3001/embed/barberia-studio-sv` |
-| **Página externa con widget embebido** | `http://localhost:8080/reservas.html` | `http://192.168.0.155:8080/reservas.html` |
-| **Gestión / cancelación de cita (`/booking/[token]`)** | `http://localhost:3001/booking/tok_test_01` | `http://192.168.0.155:3001/booking/tok_test_01` |
-| **Historial de citas del navegador** | `http://localhost:3001/booking/history` | `http://192.168.0.155:3001/booking/history` |
-| **Script cargador del widget (`widget.js`)** | `http://localhost:3001/widget.js` | `http://192.168.0.155:3001/widget.js` |
-
-### Cómo Levantar el Frontend
-
-#### 1. Frontend (`booking-portal`)
-
-Requisitos previos: **Node.js 20+** y **pnpm 11+** (`pnpm@11.9.0`).
+Para iniciar el portal fuera de Docker, configura `API_URL` y `NEXT_PUBLIC_API_URL` en `booking-portal/.env.local` con `http://127.0.0.1:3000` y ejecuta:
 
 ```bash
 cd booking-portal
-pnpm install
-pnpm run dev -p 3001
+npm install
+npm run dev -- -p 3001
 ```
 
-El portal escucha en todas las interfaces en el puerto `3001`; `booking-portal/next.config.ts` configura los orígenes de desarrollo permitidos y las cabeceras CORS.
+El perfil público lo carga el servidor desde `API_URL/negocios/:slug`. El navegador usa `NEXT_PUBLIC_API_URL` para disponibilidad y reservas. En Docker, `API_URL=http://api:3000` y `NEXT_PUBLIC_API_URL=http://localhost:3000`.
 
-#### 2. Sitio Externo de Prueba (`reservas.html`)
+El contrato de reserva real usa `POST /negocios/:slug/sucursales/:branchId/reservas` con `Idempotency-Key` y los campos `firstName`, `lastName`, `serviceId`, `startsAt` y `paymentMode`. Para un pago online se solicita después `POST /negocios/:slug/sucursales/:branchId/pagos/intent` con `{ appointmentId }`; la integración de Stripe Elements aún está pendiente. Más detalles en [arquitectura](docs/arquitectura.md).
 
-Para servir la página externa en un origen distinto (puerto `8080`):
-
-```bash
-python3 -m http.server 8080 --directory /home/capo/Documentos/GraficosPython
-```
-
-Luego abre en tu navegador: `http://192.168.0.155:8080/reservas.html`.
-
-### Stack Tecnológico (Frontend)
-
-- **Framework:** Next.js `16.4.6` (App Router + Turbopack)
-- **Lenguaje:** TypeScript (`^5`, modo estricto)
-- **Estilos y UI:** Tailwind CSS `4.3.3` (`@tailwindcss/turbopack`), `@base-ui/react`, `shadcn`, `lucide-react`
-- **Estado del servidor y caché:** TanStack Query (`@tanstack/react-query` `^5.108.2`)
-- **Validación de esquemas:** Zod (`^4.6.7`)
-- **Fechas y zonas horarias:** `date-fns` (`^4.4.0`) + `date-fns-tz` (`^3.2.0`)
-- **Notificaciones:** `sonner` (`^2.0.8`)
-
-### Arquitectura General (Frontend)
-
-```mermaid
-flowchart TD
-    Ext["Sitio externo (reservas.html :8080)"] -->|"Carga script"| WidgetJS["public/widget.js"]
-    WidgetJS -->|"Crea iframe + escucha postMessage"| EmbedRoute["/embed/[slug]"]
-    User["Usuario directo"] --> PortalRoute["/[slug]"]
-    User --> ManageRoute["/booking/[token]"]
-    User --> HistoryRoute["/booking/history"]
-
-    PortalRoute --> Wizard["BookingWizard.tsx"]
-    EmbedRoute --> Wizard
-    EmbedRoute --> Bridge["EmbedIframeBridge.tsx (ResizeObserver -> postMessage)"]
-
-    Wizard --> Step1["StepServiceStaff.tsx (Paso 1)"]
-    Wizard --> Step2["StepDateTime.tsx (Paso 2)"]
-    Wizard --> Step3["StepCustomerConfirm.tsx (Paso 3)"]
-    Step3 --> Pay["PaymentSection.tsx"]
-    Wizard --> Success["BookingSuccess.tsx"]
-
-    Wizard --> Service["booking.service.ts"]
-    ManageRoute --> MgmtView["BookingManagementView.tsx"] --> Service
-    HistoryRoute --> HistView["BookingHistoryView.tsx"] --> Service
-
-    Service -->|"NEXT_PUBLIC_USE_MOCKS=true"| Mock["salon.mock.ts + localStorage"]
-    Service -->|"NEXT_PUBLIC_USE_MOCKS=false"| API["api-client.ts -> Backend REST"]
-```
-
-### Estructura del Proyecto (`booking-portal/`)
-
-```text
-booking-portal/
-├── .env.local                         # Variables de entorno (modo mock / URL de API)
-├── next.config.ts                     # allowedDevOrigins, Turbopack y cabeceras CORS
-├── package.json                       # Scripts y dependencias (pnpm)
-├── public/
-│   └── widget.js                      # Cargador ligero del widget embebible
-└── src/
-    ├── app/
-    │   ├── layout.tsx                 # Layout raíz, fuentes, QueryProvider y Toaster (Sonner)
-    │   ├── globals.css                # Tema Tailwind v4 + variables CSS
-    │   ├── page.tsx                   # Página raíz
-    │   ├── (portal)/[slug]/           # Portal público completo del salón
-    │   ├── (embed)/embed/[slug]/      # Vista aislada sin chrome para iframe
-    │   └── booking/
-    │       ├── [token]/               # Gestión y cancelación de cita sin cuenta
-    │       └── history/               # Historial local de citas del usuario
-    ├── components/
-    │   ├── booking/
-    │   │   ├── BookingWizard.tsx      # Orquestador del flujo de 3 pasos
-    │   │   ├── StepServiceStaff.tsx   # Paso 1: selección múltiple de servicios y staff
-    │   │   ├── StepDateTime.tsx       # Paso 2: calendario 14 días, timezone y horarios
-    │   │   ├── StepCustomerConfirm.tsx# Paso 3: formulario Zod, resumen y pago
-    │   │   ├── PaymentSection.tsx     # Sección unificada de pago (Local vs Tarjeta/Depósito)
-    │   │   ├── BookingSuccess.tsx     # Confirmación y enlace a /booking/[token]
-    │   │   ├── BookingManagementView.tsx # Detalle y cancelación de reserva por token
-    │   │   └── BookingHistoryView.tsx # Listado de reservas guardadas localmente
-    │   ├── embed/
-    │   │   └── EmbedIframeBridge.tsx  # Emite BOOKING_WIDGET_RESIZE vía postMessage
-    │   ├── layout/
-    │   │   └── StickyFooter.tsx       # Barra inferior fija mobile-first
-    │   ├── providers/
-    │   │   └── query-provider.tsx     # Cliente de TanStack Query
-    │   └── ui/                        # Componentes UI base (button, card, input, etc.)
-    ├── lib/
-    │   ├── api-client.ts              # Cliente fetch tipado con ApiError
-    │   ├── timezone.ts                # Utilidades de formato y conversión con date-fns-tz
-    │   └── utils.ts                   # Helper cn
-    ├── services/
-    │   ├── booking.service.ts         # Capa de servicios (mocks vs API real)
-    │   └── mocks/salon.mock.ts        # Datos mock + persistencia en localStorage
-    └── types/
-        └── booking.contracts.ts       # Contratos TypeScript compartidos
-```
-
-### Estado del Plan de Trabajo por Fases
-
-| Fase | Descripción | Estado |
-| --- | --- | --- |
-| **Fase 1** | Arquitectura Base y Contratos de Datos (Next.js App Router, TypeScript estricto, Tailwind, Zod, TanStack Query, rutas `/[slug]` y `/embed/[slug]`, capa `services/` con mocks) | Completada |
-| **Fase 2** | Flujo Principal Mobile-First en 3 pasos (Single Page Flow, barra de progreso, `StickyFooter`, selección múltiple de servicios y staff, calendario de 14 días + selector de timezone, formulario mínimo + `PaymentSection.tsx` unificada) | Completada |
-| **Fase 3** | Persistencia simulada en red local (`-H 0.0.0.0`, CORS en `next.config.ts`, `localStorage` para reservas y cancelaciones) | Completada |
-| **Fase 4** | Autogestión sin cuenta (`/booking/[token]` e historial `/booking/history`) | Completada |
-| **Fase 5** | Widget embebible (`public/widget.js` + `EmbedIframeBridge.tsx` con `postMessage`) y prueba en sitio externo (`reservas.html`) | Completada |
-
-### Integración del Widget Embebible
-
-El script `public/widget.js` permite incrustar el flujo de reservas en cualquier sitio web o CMS sin scroll doble gracias al puente `EmbedIframeBridge.tsx` (`ResizeObserver` + `postMessage` con tipo `BOOKING_WIDGET_RESIZE`).
-
-#### Modo declarativo (HTML)
+El widget puede insertarse en una página externa:
 
 ```html
-<div
-  data-booking-widget
-  data-slug="barberia-studio-sv"
-  data-base-url="http://192.168.0.155:3001"
-></div>
-<script src="http://192.168.0.155:3001/widget.js" async></script>
+<div data-booking-widget data-slug="mibarberia503" data-base-url="http://localhost:3001"></div>
+<script src="http://localhost:3001/widget.js" async></script>
 ```
 
-#### Modo programático (JavaScript)
-
-```js
-window.initBookingWidget({
-  container: '#mi-contenedor',
-  slug: 'barberia-studio-sv',
-  baseUrl: 'http://192.168.0.155:3001',
-});
-```
-
-Eventos emitidos hacia la ventana padre:
-- `BOOKING_WIDGET_RESIZE`: ajusta dinámicamente el `height` del `<iframe>` según el contenido.
-- `BOOKING_SUCCESS`: dispara el evento DOM `booking:success` en `window` cuando se confirma una reserva.
-
-### Variables de Entorno y Datos Mock
-
-Ejemplo opcional para usar mocks en `booking-portal/.env.local` (el archivo de ejemplo usa la API real):
-
-```env
-# Cambiar a "false" cuando el backend esté desplegado
-NEXT_PUBLIC_USE_MOCKS=true
-
-# URL base del backend REST
-NEXT_PUBLIC_API_URL=http://localhost:3000
-
-# Espacio reservado para integración con Stripe
-NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_test_placeholder
-```
-
-- **Salón de prueba (`slug`):** `barberia-studio-sv` (*Studio 503 Barber & Hair*, zona horaria `America/El_Salvador`, política de pago `DEPOSIT` del `25%`).
-- **Persistencia simulada:** Las reservas creadas y cancelaciones se almacenan en `localStorage` bajo las claves `kodigo_bookings_store` y `kodigo_booking_tokens`, por lo que sobreviven a recargas (`F5`) y pueden consultarse en `/booking/[token]` o `/booking/history`.
-
-### Contratos de Datos y Servicios
-
-Definidos en `booking-portal/src/types/booking.contracts.ts` y consumidos por `booking-portal/src/services/booking.service.ts`:
-
-- `getSalonProfile(slug)` → `SalonProfile`
-- `getAvailableSlots({ slug, date, serviceId, staffId })` → `TimeSlot[]`
-- `createBooking(payload: CreateBookingPayload)` → `CreateBookingResponse` (incluye `manageToken`, `additionalServiceIds` y `paymentMethod`: `'LOCAL' | 'CARD'`)
-- `getBookingByToken(manageToken)` → `BookingDetails`
-- `cancelBooking(payload: CancelBookingPayload)` → `CancelBookingResponse`
-- `getBookingHistory(salonSlug?)` → `BookingDetails[]`
-
-### Comandos Útiles (Frontend)
-
-Ejecutar dentro de `booking-portal/`:
-
-```bash
-pnpm run dev -p 3001       # Servidor de desarrollo en 0.0.0.0:3001
-pnpm run build             # Compilación de producción
-pnpm run start             # Servidor de producción
-pnpm run lint              # Linter (ESLint)
-pnpm exec tsc --noEmit     # Verificación de tipos TypeScript
-```
+Para comprobar el portal, ejecuta `npm run lint`, `npx tsc --noEmit` y `npm run test:e2e` desde `booking-portal/`. La prueba real de historial `e2e/booking-history-real.spec.ts` requiere `BOOKING_E2E_URL` y una API con base de pruebas aislada; crea citas de prueba. Las rutas, servicios y limitaciones están documentados en [docs/arquitectura.md](docs/arquitectura.md).

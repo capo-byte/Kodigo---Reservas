@@ -22,6 +22,7 @@ interface BookingSuccessProps {
     slot: TimeSlot;
     customerName: string;
     bookingResult: BookingViewResult;
+    historySaveError: boolean;
     onBookAnother: () => void;
 }
 
@@ -33,6 +34,7 @@ export function BookingSuccess({
     slot,
     customerName,
     bookingResult,
+    historySaveError,
     onBookAnother,
 }: BookingSuccessProps) {
     const dateInfo = formatDatePill(date, salon.timezone);
@@ -51,6 +53,12 @@ export function BookingSuccess({
                     </code>
                 </p>
             </div>
+
+            {historySaveError && (
+                <p role="alert" className="rounded-lg border border-destructive/40 p-4 text-sm text-destructive">
+                    Tu cita está confirmada, pero no pudimos guardarla en este navegador. Conserva el código de confirmación.
+                </p>
+            )}
 
             <Card>
                 <CardContent className="p-4 space-y-3 text-sm">
@@ -95,6 +103,12 @@ export function BookingSuccess({
             </Card>
 
             <div className="flex flex-col sm:flex-row gap-2.5">
+                {bookingResult.source === 'api' && <Link
+                    href={`/booking/history?salon=${encodeURIComponent(salon.slug)}`}
+                    className={cn(buttonVariants({ variant: 'outline' }), 'flex-1 text-center')}
+                >
+                    Ver mis citas
+                </Link>}
                 {bookingResult.source === 'mock' && <Link
                     href={`/booking/${bookingResult.manageToken}`}
                     className={cn(buttonVariants({ variant: 'outline' }), 'flex-1 text-center')}

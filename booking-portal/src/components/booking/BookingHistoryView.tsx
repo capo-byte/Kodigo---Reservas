@@ -4,9 +4,9 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { ArrowLeft, Calendar, Clock, History } from 'lucide-react';
-import { BookingDetails } from '@/types/booking.contracts';
+import type { BookingHistoryItem } from '@/types/booking-view.contracts';
 import { bookingService } from '@/services/booking.service';
-import { formatDatePill, formatSlotTime } from '@/lib/timezone';
+import { formatDatePill, formatSlotTime, getSalonDateKey } from '@/lib/timezone';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 export function BookingHistoryView() {
     const searchParams = useSearchParams();
     const salonSlug = searchParams.get('salon') ?? undefined;
-    const [bookings, setBookings] = useState<BookingDetails[]>([]);
+    const [bookings, setBookings] = useState<BookingHistoryItem[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
@@ -65,7 +65,9 @@ export function BookingHistoryView() {
                         <h1 className="text-2xl font-bold tracking-tight">Mis citas</h1>
                     </div>
                     <p className="text-sm text-muted-foreground">
-                        Consulta tus reservas guardadas en este navegador y cancela las que ya no necesites.
+                        {bookingService.usesMocks
+                            ? 'Consulta tus reservas guardadas en este navegador y cancela las que ya no necesites.'
+                            : 'Consulta las confirmaciones guardadas en este navegador. No se actualizan automáticamente.'}
                     </p>
                 </div>
             </header>
@@ -93,30 +95,30 @@ export function BookingHistoryView() {
             )}
 
             <div className="space-y-3">
-                {bookings.map((booking) => {
-                    const date = formatDatePill(
-                        booking.startTime.split('T')[0],
-                        booking.salon.timezone
-                    );
-                    const statusLabel =
-                        booking.status === 'CANCELLED'
-                            ? 'Cancelada'
-                            : booking.status === 'PENDING_PAYMENT'
-                              ? 'Pendiente de pago'
-                              : 'Confirmada';
+                {bookings.map((item) => {
+                    const startTime = item.source === 'mock' ? item.booking.startTime : item.booking.startsAt;
+                    const timeZone = item.source === 'mock' ? item.booking.salon.timezone : item.booking.timeZone;
+                    const date = formatDatePill(getSalonDateKey(startTime, timeZone), timeZone);
+                    const businessName = item.source === 'mock' ? item.booking.salon.name : item.booking.businessName;
+                    const serviceName = item.source === 'mock' ? item.booking.service.name : item.booking.serviceName;
+                    const key = item.source === 'mock' ? item.booking.manageToken : `${item.booking.businessId}:${item.booking.branchId}:${item.booking.id}`;
+                    const statusLabel = item.source === 'api' ? 'Guardada' :
+                        item.booking.status === 'CANCELLED' ? 'Cancelada' :
+                        item.booking.status === 'PENDING_PAYMENT' ? 'Pendiente de pago' : 'Confirmada';
 
                     return (
-                        <Card key={booking.manageToken}>
+                        <Card key={key}>
                             <CardContent className="space-y-3 p-4">
                                 <div className="flex items-start justify-between gap-3">
                                     <div>
-                                        <p className="font-semibold">{booking.salon.name}</p>
+                                        <p className="font-semibold">{businessName}</p>
                                         <p className="text-sm text-muted-foreground">
-                                            {booking.service.name} · {booking.staff.name}
+                                            {serviceName}{item.source === 'mock' ? ` · ${item.booking.staff.name}` : ''}
                                         </p>
+                                        {item.source === 'api' && <p className="text-sm text-muted-foreground">{item.booking.branchName}</p>}
                                     </div>
                                     <Badge
-                                        variant={booking.status === 'CANCELLED' ? 'destructive' : 'secondary'}
+                                        variant={item.source === 'mock' && item.booking.status === 'CANCELLED' ? 'destructive' : 'secondary'}
                                     >
                                         {statusLabel}
                                     </Badge>
@@ -128,15 +130,17 @@ export function BookingHistoryView() {
                                     </span>
                                     <span className="inline-flex items-center gap-1">
                                         <Clock className="h-3.5 w-3.5" />
-                                        {formatSlotTime(booking.startTime, booking.salon.timezone)}
+                                        {formatSlotTime(startTime, timeZone)}
                                     </span>
                                 </div>
-                                <Link
-                                    href={`/booking/${booking.manageToken}`}
-                                    className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
-                                >
-                                    Ver o cancelar cita
-                                </Link>
+                                {item.source === 'mock' ? (
+                                    <Link
+                                        href={`/booking/${item.booking.manageToken}`}
+                                        className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
+                                    >
+                                        Ver o cancelar cita
+                                    </Link>
+                                ) : <p className="text-xs text-muted-foreground">Código: <code>{item.booking.id}</code></p>}
                             </CardContent>
                         </Card>
                     );
