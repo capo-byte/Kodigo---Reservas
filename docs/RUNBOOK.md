@@ -90,7 +90,7 @@ La prueba inicia un API temporal y envía por HTTP a `/webhooks/stripe` un event
 ## Despliegue en Render
 
 1. Crea Render Postgres y un Web Service Node para el backend en la misma región. En el backend usa Root Directory vacío, Build Command `npm install && npm run build` y Start Command `npm start`. Configura `NODE_VERSION=22`, `DATABASE_URL` con la URL interna de la base, `STRIPE_SECRET_KEY` y `STRIPE_WEBHOOK_SECRET`. Render proporciona `PORT`; el backend escucha por defecto en `0.0.0.0` en producción.
-2. En un servicio de pago, configura Pre-Deploy Command `npm run migrate:dist`. Si el plan no incluye predeploy, cambia el Start Command a `npm run migrate:dist && npm start`. Las migraciones son transaccionales y serializadas; `004_seed_mibarberia503.sql` agrega datos de ejemplo también en producción. Revísalos antes de activar el servicio.
+2. `npm start` aplica las migraciones antes de iniciar el servidor, sin necesitar un comando adicional de predeploy. Las migraciones son transaccionales y serializadas; `004_seed_mibarberia503.sql` agrega datos de ejemplo también en producción. Revísalos antes de activar el servicio.
 3. Crea otro Web Service Node para el portal con Root Directory `booking-portal`, Build Command `npm install && npm run build` y Start Command `npm start`. Configura `NODE_VERSION=22`, `API_URL` y `NEXT_PUBLIC_API_URL` con la URL HTTPS pública del backend. `NEXT_PUBLIC_API_URL` debe estar presente en el build.
 4. Comprueba `https://<api-render>/health` y el portal. Configura en Stripe el destino HTTPS y el secreto de su propio entorno.
 

@@ -65,7 +65,7 @@ Opcionalmente configura `BASE_URL` y `BUSINESS_SLUG`. El escenario consulta disp
 
 1. Crea PostgreSQL y el servicio backend en la misma región. Usa la URL **interna** de la base como `DATABASE_URL`; no configures `ssl: { rejectUnauthorized: false }`. Render admite conexiones internas sin TLS y exige TLS para conexiones externas. Consulta [conexiones PostgreSQL de Render](https://render.com/docs/postgresql-creating-connecting).
 2. Crea un **Web Service Node** desde la raíz del repositorio (Root Directory vacío): Build `npm install && npm run build`, Start `npm start`. Configura `NODE_VERSION=22`, `DATABASE_URL`, `STRIPE_SECRET_KEY` y `STRIPE_WEBHOOK_SECRET` en el entorno del servicio. El proceso escucha en `PORT` y por defecto usa `0.0.0.0` en producción; `HOST` puede configurarse explícitamente.
-3. Aplica las migraciones antes de servir tráfico: en un servicio de pago configura Pre-Deploy Command `npm run migrate:dist`. Si no tienes predeploy, usa Start `npm run migrate:dist && npm start`. La migración `004` agrega el negocio y servicio de ejemplo: revísalos antes de usar la base en producción. Consulta [deploys de Render](https://render.com/docs/deploys).
+3. `npm start` ejecuta las migraciones pendientes antes de iniciar la API; no necesita un comando adicional de predeploy. La migración `004` agrega el negocio y servicio de ejemplo: revísalos antes de usar la base en producción. Consulta [deploys de Render](https://render.com/docs/deploys).
 4. Crea otro **Web Service Node** con Root Directory `booking-portal`, Build `npm install && npm run build` y Start `npm start`. Configura `NODE_VERSION=22`, `API_URL` y `NEXT_PUBLIC_API_URL` con la URL HTTPS pública del backend en Render. La segunda se incorpora al frontend durante el build; reconstruye si cambia. El navegador no puede usar `http://api:3000`, que solo existe en la red de Docker local.
 
 El backend refleja los orígenes en CORS; no sustituye la autenticación ni los permisos RBAC. Antes de producción, acuerda y restringe los orígenes permitidos. El frontend real todavía no incorpora Stripe Elements ni gestión pública de citas por token; el historial de confirmaciones queda en el navegador y no se sincroniza.
@@ -234,10 +234,10 @@ La API muestra la dirección en la que escucha, normalmente `http://127.0.0.1:30
 
 ```text
 npm run build
-npm start
+node --env-file-if-exists=.env "$(command -v npm)" start
 ```
 
-`npm run dev` y `npm start` arrancan la misma API y usan el mismo puerto de forma predeterminada. Ejecuta uno a la vez. El [contrato de la API](docs/arquitectura.md#api) documenta las rutas y permisos.
+`npm start` aplica las migraciones y después inicia la API. Lee las variables del entorno; el comando anterior carga `.env` para ambas etapas. `npm run dev` y `npm start` usan el mismo puerto de forma predeterminada. Ejecuta uno a la vez. El [contrato de la API](docs/arquitectura.md#api) documenta las rutas y permisos.
 
 #### Probar la disponibilidad en el navegador
 

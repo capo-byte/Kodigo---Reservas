@@ -11,7 +11,7 @@
     "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\"",
     "docker:down": "docker compose down",
     "build": "tsc",
-    "start": "node --env-file-if-exists=.env dist/server.js",
+    "start": "node dist/migrate.js && node dist/server.js",
     "migrate": "node --env-file-if-exists=.env --import tsx src/migrate.ts",
     "migrate:dist": "node --env-file-if-exists=.env dist/migrate.js",
     "lint": "eslint src test",
